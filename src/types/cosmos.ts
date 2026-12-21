@@ -33,6 +33,7 @@ export type ClockColorPreset = 'champagne' | 'warm-white' | 'silver-mist' | 'aur
 export interface ClockSettings {
   enabled: boolean;
   format24h: boolean;
+  showSeconds: boolean;
   position: ClockPosition;
   size: 'sm' | 'md' | 'lg' | 'xl';
   colorPreset: ClockColorPreset;
@@ -56,6 +57,7 @@ export interface AppSettings {
   fpsLimit: FpsLimit;
   showLabels: boolean;
   showOrbits: boolean;
+  showMeteors: boolean;
   clock: ClockSettings;
   audio: AudioSettings;
   autoRoam: AutoRoamSettings;

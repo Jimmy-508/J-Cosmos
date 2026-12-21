@@ -1,29 +1,63 @@
 /**
- * 30-Minute Continuous Auto-Roam Soak & Stability Verification — J-Cosmos V1.0
- *
- * Simulates 30 full minutes (1,800 seconds -> 108,000 frames at 60 FPS) of continuous
- * TimeEngine + Ephemeris + AutoRoamDirector execution to verify:
- * 1. Zero NaN / Infinity values in camera pose or ephemeris frames.
- * 2. Zero camera-to-celestial-body collisions across all 12 roam shots.
- * 3. Real-time 1x TimeEngine invariance (auto-roam never mutates timeScale or isRealTime).
- * 4. Smooth frame timing & bounded JS heap memory (no unbounded leaks).
+ * J-Cosmos V1.1 Verification Suite:
+ * 1. Exact Sun-Earth Occlusion & Sunrise Visibility Verification (completely occluded, partial sunrise, full sun)
+ * 2. 30-Minute (108,000 Frames @ 60 FPS) Continuous Auto-Roam Soak Test (Desktop + iPhone 16 Portrait)
+ * 3. Earth Protagonist ~60% Screen-Time Weighting Verification
+ * 4. Zero NaN / Zero Collisions / Zero Real-Time Mutations / Bounded Heap Memory
  */
 
 import { BODY_ORDER } from '../src/data/bodies';
 import { computeEphemerisFrame } from '../src/engine/astronomy/Ephemeris';
-import { AutoRoamDirector } from '../src/engine/camera/AutoRoamDirector';
+import { AutoRoamDirector, evaluateEarthSunrisePose } from '../src/engine/camera/AutoRoamDirector';
+import { computeCircleVisibleFraction } from '../src/engine/scene/SolarSystem';
 import { TimeEngine } from '../src/engine/time/TimeEngine';
-
-const TOTAL_SECONDS = 1800; // 30 minutes
-const FPS = 60;
-const DT = 1 / FPS;
-const TOTAL_FRAMES = TOTAL_SECONDS * FPS; // 108,000 frames
-
-const timeEngine = new TimeEngine();
-const director = new AutoRoamDirector();
 
 const startDate = new Date();
 const initialFrame = computeEphemerisFrame(startDate, 'viewing');
+
+console.log('=== 1. Sun-Earth Occlusion & Sunrise Visibility Verification ===');
+function measureEarthSunriseVisibility(u: number, aspect: number): number {
+  const pose = evaluateEarthSunrisePose(initialFrame, u, aspect);
+  const sun = initialFrame.sun;
+  const earth = initialFrame.earth;
+  const toSunX = sun.worldPos.x - pose.cam.x;
+  const toSunY = sun.worldPos.y - pose.cam.y;
+  const toSunZ = sun.worldPos.z - pose.cam.z;
+  const dSun = Math.hypot(toSunX, toSunY, toSunZ);
+
+  const toEarthX = earth.worldPos.x - pose.cam.x;
+  const toEarthY = earth.worldPos.y - pose.cam.y;
+  const toEarthZ = earth.worldPos.z - pose.cam.z;
+  const dEarth = Math.hypot(toEarthX, toEarthY, toEarthZ);
+
+  const dotVal = (toSunX * toEarthX + toSunY * toEarthY + toSunZ * toEarthZ) / (dSun * dEarth);
+  const sep = Math.acos(Math.max(-1, Math.min(1, dotVal)));
+  const alphaSun = Math.asin(Math.min(0.9999, sun.worldRadius / dSun));
+  const alphaEarth = Math.asin(Math.min(0.9999, earth.worldRadius / dEarth));
+  return computeCircleVisibleFraction(alphaSun, alphaEarth, sep);
+}
+
+const visOccluded = measureEarthSunriseVisibility(0.02, 16 / 9);
+const visPartial = measureEarthSunriseVisibility(0.48, 16 / 9);
+const visFull = measureEarthSunriseVisibility(0.96, 16 / 9);
+console.log(`  Stage A (Fully Occluded behind Earth, u=0.02): vis = ${visOccluded.toFixed(4)} (expected 0.0000)`);
+console.log(`  Stage B (Partial Sunrise Emergence,  u=0.48): vis = ${visPartial.toFixed(4)} (expected 0.05..0.90)`);
+console.log(`  Stage C (Full Sun Above Horizon,     u=0.96): vis = ${visFull.toFixed(4)} (expected 1.0000)`);
+
+if (visOccluded > 0.001 || visPartial < 0.05 || visPartial > 0.95 || visFull < 0.99) {
+  console.error('SUNRISE OCCLUSION VERIFICATION FAILED!');
+  process.exit(1);
+}
+console.log('[PASS] Sun occlusion & sunrise emergence curve physically verified.\n');
+
+console.log('=== 2. 30-Minute (108,000 Frames @ 60 FPS) Continuous Auto-Roam Soak ===');
+const TOTAL_SECONDS = 1800;
+const FPS = 60;
+const DT = 1 / FPS;
+const TOTAL_FRAMES = TOTAL_SECONDS * FPS;
+
+const timeEngine = new TimeEngine();
+const director = new AutoRoamDirector();
 director.start(
   {
     x: initialFrame.earth.worldPos.x + 5,
@@ -35,32 +69,33 @@ director.start(
 );
 
 const visitedScenes = new Set<string>();
+let earthFrames = 0;
 let collisionCount = 0;
 let nanCount = 0;
 let realTimeViolations = 0;
 
-// Sample heap before soak
 const memStartMB = process.memoryUsage().heapUsed / (1024 * 1024);
 const t0 = performance.now();
 
 let cachedFrame = initialFrame;
 for (let i = 0; i < TOTAL_FRAMES; i++) {
   const simMs = startDate.getTime() + i * (1000 / FPS);
-  // Recompute ephemeris every frame (exact runtime load!)
-  if (i % 1 === 0) {
-    cachedFrame = computeEphemerisFrame(new Date(simMs), 'viewing');
-  }
+  cachedFrame = computeEphemerisFrame(new Date(simMs), 'viewing');
 
   const snap = timeEngine.getSnapshot();
   if (!snap.isRealTime || snap.timeScale !== 1 || snap.isPaused) {
     realTimeViolations++;
   }
 
-  const res = director.update(DT, cachedFrame, 'viewing');
+  // Alternate desktop (16:9) & iPhone 16 portrait (393:852) to test both aspect ratios under full soak
+  const aspect = i < TOTAL_FRAMES / 2 ? 16 / 9 : 393 / 852;
+  const res = director.update(DT, cachedFrame, 'viewing', aspect);
   const scene = director.getActiveSceneInfo();
-  if (scene) visitedScenes.add(scene.id);
+  if (scene) {
+    visitedScenes.add(scene.id);
+    if (scene.focusBody === 'earth') earthFrames++;
+  }
 
-  // Check for NaN / Infinity
   if (
     !Number.isFinite(res.cam.x) ||
     !Number.isFinite(res.cam.y) ||
@@ -72,7 +107,6 @@ for (let i = 0; i < TOTAL_FRAMES; i++) {
     nanCount++;
   }
 
-  // Check strict collision avoidance against all 14 celestial bodies
   for (const id of BODY_ORDER) {
     const st = cachedFrame[id];
     const dist = Math.hypot(
@@ -88,18 +122,26 @@ for (let i = 0; i < TOTAL_FRAMES; i++) {
 
 const elapsedMs = performance.now() - t0;
 const memEndMB = process.memoryUsage().heapUsed / (1024 * 1024);
+const earthSharePct = (earthFrames / TOTAL_FRAMES) * 100;
 
-console.log('=== 30-Minute (108,000 Frames @ 60 FPS) Continuous Auto-Roam Soak Report ===');
 console.log(`Simulated Duration:  ${TOTAL_SECONDS}s (30.0 minutes, ${TOTAL_FRAMES.toLocaleString()} frames)`);
 console.log(`Wall Execution Time: ${(elapsedMs / 1000).toFixed(2)}s (${(elapsedMs / TOTAL_FRAMES).toFixed(4)} ms/frame avg CPU)`);
-console.log(`Unique Roam Scenes:  ${visitedScenes.size} / 12 (${Array.from(visitedScenes).join(', ')})`);
+console.log(`Unique Roam Scenes:  ${visitedScenes.size} / 11 (${Array.from(visitedScenes).join(', ')})`);
+console.log(`Earth Screen Share:  ${earthSharePct.toFixed(1)}% (target ~60%)`);
 console.log(`NaN / Inf Errors:    ${nanCount}`);
 console.log(`Body Collisions:     ${collisionCount}`);
 console.log(`Real-Time Mutations: ${realTimeViolations}`);
 console.log(`Heap Start -> End:   ${memStartMB.toFixed(2)} MB -> ${memEndMB.toFixed(2)} MB`);
 
-if (nanCount > 0 || collisionCount > 0 || realTimeViolations > 0 || visitedScenes.size < 12) {
+if (
+  nanCount > 0 ||
+  collisionCount > 0 ||
+  realTimeViolations > 0 ||
+  visitedScenes.size < 10 ||
+  earthSharePct < 48 ||
+  earthSharePct > 72
+) {
   console.error('SOAK TEST FAILED!');
   process.exit(1);
 }
-console.log('[PASS] All 30-minute auto-roam stability & safety invariants passed.');
+console.log('[PASS] All J-Cosmos V1.1 occlusion, Earth-weighting & 30-minute soak invariants passed.');

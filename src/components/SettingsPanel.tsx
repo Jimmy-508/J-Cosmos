@@ -24,7 +24,7 @@ const QUALITY_LABELS: Array<{ id: QualityTier; label: string }> = [
 
 const CLOCK_POSITIONS: Array<{ id: ClockPosition; label: string }> = [
   { id: 'top-left', label: '左上' },
-  { id: 'top-center', label: '上方置中' },
+  { id: 'top-center', label: '置中' },
   { id: 'top-right', label: '右上' },
   { id: 'center', label: '中央' },
   { id: 'bottom-left', label: '左下' },
@@ -47,7 +47,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, stats, o
     onChange({ ...settings, audio: { ...settings.audio, ...patch } });
 
   return (
-    <div className="dock-popover glass-panel" style={{ minWidth: 356 }}>
+    <div className="dock-popover glass-panel settings-popover">
       <div className="popover-title">
         <span>系統與視覺設定</span>
         <span style={{ fontSize: 10.5, opacity: 0.72 }}>
@@ -57,7 +57,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, stats, o
 
       {/* 1. Performance & Quality */}
       <div className="settings-section">
-        <div className="settings-section-title">渲染畫質與效能</div>
+        <div className="settings-section-title">渲染畫質與天象特效</div>
         <div className="settings-row">
           <span>畫質等級</span>
           <div className="segmented">
@@ -86,6 +86,25 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, stats, o
                 {fps} FPS
               </button>
             ))}
+          </div>
+        </div>
+        <div className="settings-row">
+          <span>隨機流星效果</span>
+          <div className="segmented">
+            <button
+              type="button"
+              className={settings.showMeteors ? 'active' : ''}
+              onClick={() => update({ showMeteors: true })}
+            >
+              開啟
+            </button>
+            <button
+              type="button"
+              className={!settings.showMeteors ? 'active' : ''}
+              onClick={() => update({ showMeteors: false })}
+            >
+              關閉
+            </button>
           </div>
         </div>
       </div>
@@ -157,14 +176,34 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, stats, o
               className={settings.clock.format24h ? 'active' : ''}
               onClick={() => updateClock({ format24h: true })}
             >
-              24 小時制
+              24H
             </button>
             <button
               type="button"
               className={!settings.clock.format24h ? 'active' : ''}
               onClick={() => updateClock({ format24h: false })}
             >
-              12 小時制
+              12H
+            </button>
+          </div>
+        </div>
+
+        <div className="settings-row">
+          <span>顯示秒數</span>
+          <div className="segmented">
+            <button
+              type="button"
+              className={settings.clock.showSeconds ? 'active' : ''}
+              onClick={() => updateClock({ showSeconds: true })}
+            >
+              顯示
+            </button>
+            <button
+              type="button"
+              className={!settings.clock.showSeconds ? 'active' : ''}
+              onClick={() => updateClock({ showSeconds: false })}
+            >
+              隱藏
             </button>
           </div>
         </div>
@@ -231,7 +270,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, stats, o
         </div>
 
         <div className="settings-row">
-          <span>防烙印微幅位移 (OLED)</span>
+          <span>防烙印微幅位移</span>
           <div className="segmented">
             <button
               type="button"
@@ -291,9 +330,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, stats, o
 
       {/* 5. Ephemeris & Credits */}
       <div className="settings-section">
-        <div className="settings-section-title">天文引擎與材質授權說明</div>
+        <div className="settings-section-title">J-Cosmos V1.1 — 天文引擎與材質授權</div>
         <p style={{ fontSize: 11, lineHeight: 1.55, color: 'var(--text-muted)' }}>
-          天文運算採 <strong style={{ color: 'var(--text-secondary)' }}>astronomy-engine</strong>（VSOP87 行星理論、ELP/MPP02 月球理論、IAU 2006/2000A 地球自轉 GAST、Meeus 伽利略衛星理論）及 IAU 2018 軸向自轉元素；適用期間約西元 1900–2100 年（精度 ±1 角分內）。雲層與極光為藝術化即時物理模擬。星體材質來源：Solar System Scope (INOVE, CC BY 4.0) 源自 NASA 公開觀測資料。
+          天文運算採 <strong style={{ color: 'var(--text-secondary)' }}>astronomy-engine</strong>（VSOP87 行星理論、ELP/MPP02 月球理論、IAU 2006/2000A 地球自轉 GAST、Meeus 伽利略衛星理論）及 IAU 2018 軸向自轉元素（適用 1900–2100 年，精度 ±1 角分內）。雲層、極光與流星均為藝術化即時物理近似模擬。材質來源：Solar System Scope (INOVE, CC BY 4.0)。
         </p>
       </div>
     </div>

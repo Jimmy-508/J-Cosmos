@@ -1,27 +1,31 @@
 import * as THREE from 'three';
+import {
+  LOGDEPTH_FRAG,
+  LOGDEPTH_FRAG_PARS,
+  LOGDEPTH_VERT,
+  LOGDEPTH_VERT_PARS,
+  OREN_NAYAR_GLSL,
+} from './shaderCommon';
 
 export interface PlanetShaderConfig {
   map: THREE.Texture;
-  roughness: number; // 0.3..0.95 (Oren-Nayar regolith roughness)
+  roughness: number;
   bumpStrength: number;
   limbColor: THREE.ColorRepresentation;
   limbIntensity: number;
   limbPower: number;
   twilightColor?: THREE.ColorRepresentation;
   twilightIntensity?: number;
-  cloudDriftSpeed?: number; // For Venus super-rotation or Neptune cirrus
+  cloudDriftSpeed?: number;
   secondaryMap?: THREE.Texture;
   secondaryMix?: number;
-  receiveParentEclipse?: boolean;
 }
 
 /**
- * Tailored per-planet shader supporting distinct physical surface & atmospheric personalities:
- * - Mercury: high-contrast cratered Oren-Nayar regolith with zero atmosphere
- * - Venus: thick super-rotating sulfurous cloud canopy + warm Rayleigh/Mie limb glow
- * - Mars: dusty iron-oxide Oren-Nayar terrain with micro-relief + thin dusty twilight rim
- * - Uranus & Neptune: serene/cobalt methane ice-giant limb scattering & high-altitude streaks
- * - Galilean Moons: regolith shading + real-time Jupiter eclipse shadow
+ * J-Cosmos V1.1 Tailored Planet Shader:
+ * - Full logarithmic depth buffer support (eliminates asteroid/star depth bleed on Venus & other planets!)
+ * - Hardware RepeatWrapping with ZERO fract() mip discontinuities
+ * - NaN-safe Qualitative Oren-Nayar BRDF + 4-tap UV terrain gradient relief (zero black dots on mobile GPUs!)
  */
 export function createTailoredPlanetMaterial(cfg: PlanetShaderConfig): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -43,6 +47,7 @@ export function createTailoredPlanetMaterial(cfg: PlanetShaderConfig): THREE.Sha
       uOccluderRadius: { value: 0 },
     },
     vertexShader: /* glsl */ `
+      ${LOGDEPTH_VERT_PARS}
       varying vec2 vUv;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
@@ -52,9 +57,12 @@ export function createTailoredPlanetMaterial(cfg: PlanetShaderConfig): THREE.Sha
         vWorldPos = wp.xyz;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
         gl_Position = projectionMatrix * viewMatrix * wp;
+        ${LOGDEPTH_VERT}
       }
     `,
     fragmentShader: /* glsl */ `
+      ${LOGDEPTH_FRAG_PARS}
+      ${OREN_NAYAR_GLSL}
       uniform sampler2D uMap;
       uniform sampler2D uSecondaryMap;
       uniform float uSecondaryMix;
@@ -75,58 +83,46 @@ export function createTailoredPlanetMaterial(cfg: PlanetShaderConfig): THREE.Sha
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
 
-      float orenNayar(vec3 N, vec3 L, vec3 V, float roughness) {
-        float ndotl = max(dot(N, L), 0.0);
-        float ndotv = max(dot(N, V), 0.0);
-        float s2 = roughness * roughness;
-        float A = 1.0 - 0.5 * (s2 / (s2 + 0.33));
-        float B = 0.45 * (s2 / (s2 + 0.09));
-        float thetaI = acos(clamp(ndotl, 0.0, 1.0));
-        float thetaR = acos(clamp(ndotv, 0.0, 1.0));
-        float alpha = max(thetaI, thetaR);
-        float beta = min(thetaI, thetaR);
-        vec3 Lp = normalize(L - N * ndotl + vec3(1e-5));
-        vec3 Vp = normalize(V - N * ndotv + vec3(1e-5));
-        float cosPhi = max(0.0, dot(Lp, Vp));
-        return ndotl * (A + B * cosPhi * sin(alpha) * tan(beta));
-      }
-
       void main() {
         vec3 N = normalize(vWorldNormal);
         vec3 L = normalize(uSunDir);
         vec3 V = normalize(cameraPosition - vWorldPos);
 
-        vec2 uvMain = vec2(fract(vUv.x + uTime * uDriftSpeed), vUv.y);
+        // Seamless hardware RepeatWrapping (NO fract() -> zero mip seam artifacts!)
+        vec2 uvMain = vec2(vUv.x + uTime * uDriftSpeed, vUv.y);
         vec3 col1 = texture2D(uMap, uvMain).rgb;
         vec3 albedo = col1;
         if (uSecondaryMix > 0.001) {
-          vec2 uvSec = vec2(fract(vUv.x + uTime * uDriftSpeed * 1.65), vUv.y);
+          vec2 uvSec = vec2(vUv.x + uTime * uDriftSpeed * 1.45, vUv.y);
           vec3 col2 = texture2D(uSecondaryMap, uvSec).rgb;
           albedo = mix(col1, col2, uSecondaryMix);
         }
 
-        // Micro-relief normal perturbation for rocky worlds (Mercury, Mars, Galilean moons)
+        // Safe 4-tap UV micro-relief perturbation for rocky worlds (Mercury, Mars, Galilean moons)
         vec3 N_eff = N;
         if (uBumpStrength > 0.001) {
-          float h = dot(albedo, vec3(0.33, 0.34, 0.33));
-          vec3 dpdx = dFdx(vWorldPos);
-          vec3 dpdy = dFdy(vWorldPos);
-          float dhdx = dFdx(h);
-          float dhdy = dFdy(h);
-          vec3 surfGrad = dhdx * cross(dpdy, N) + dhdy * cross(N, dpdx);
-          N_eff = normalize(N - surfGrad * uBumpStrength);
+          vec2 du = vec2(0.0006, 0.0);
+          vec2 dv = vec2(0.0, 0.0006);
+          float hL = dot(texture2D(uMap, uvMain - du).rgb, vec3(0.33, 0.34, 0.33));
+          float hR = dot(texture2D(uMap, uvMain + du).rgb, vec3(0.33, 0.34, 0.33));
+          float hD = dot(texture2D(uMap, vec2(uvMain.x, max(0.001, uvMain.y - dv.y))).rgb, vec3(0.33, 0.34, 0.33));
+          float hU = dot(texture2D(uMap, vec2(uvMain.x, min(0.999, uvMain.y + dv.y))).rgb, vec3(0.33, 0.34, 0.33));
+          vec3 upRef = abs(N.y) < 0.96 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+          vec3 T = normalize(cross(upRef, N));
+          vec3 B = cross(N, T);
+          N_eff = normalize(N + (T * (hL - hR) + B * (hD - hU)) * uBumpStrength * 2.2);
         }
 
         float ndotlRaw = dot(N, L);
         float ndotv = max(dot(N, V), 0.0);
-        float diff = orenNayar(N_eff, L, V, uRoughness);
+        float diff = orenNayarSafe(N_eff, L, V, uRoughness);
 
-        // Soft terminator wrap for worlds with atmosphere vs crisp terminator for airless rock
-        float wrapLo = mix(-0.02, -0.10, clamp(uLimbIntensity * 1.4, 0.0, 1.0));
-        float wrapHi = mix(0.05, 0.22, clamp(uLimbIntensity * 1.4, 0.0, 1.0));
+        float atmosWeight = clamp(uLimbIntensity * 1.4, 0.0, 1.0);
+        float wrapLo = mix(-0.02, -0.12, atmosWeight);
+        float wrapHi = mix(0.06, 0.24, atmosWeight);
         diff *= smoothstep(wrapLo, wrapHi, ndotlRaw);
 
-        // Optional parent eclipse shadow (e.g. Galilean moons passing behind Jupiter)
+        // Parent eclipse shadow (Galilean moons behind Jupiter)
         float eclipse = 1.0;
         if (uOccluderRadius > 0.0) {
           vec3 toOcc = uOccluderPos - vWorldPos;
@@ -138,17 +134,20 @@ export function createTailoredPlanetMaterial(cfg: PlanetShaderConfig): THREE.Sha
           }
         }
 
-        // Atmospheric limb scatter & twilight band
-        float rim = pow(1.0 - ndotv, uLimbPower) * smoothstep(-0.18, 0.28, ndotlRaw);
-        vec3 limbGlow = uLimbColor * rim * uLimbIntensity;
+        // Atmospheric limb scatter + subtle backlit forward glow (NaN-safe spow!)
+        float rim = spow(1.0 - ndotv, uLimbPower) * smoothstep(-0.22, 0.30, ndotlRaw);
+        float forward = spow(max(dot(-V, L), 0.0), 4.0) * spow(1.0 - ndotv, 2.5) * smoothstep(-0.35, 0.22, ndotlRaw);
+        vec3 limbGlow = uLimbColor * (rim + forward * 0.55) * uLimbIntensity;
 
-        float twi = exp(-pow((ndotlRaw - 0.02) / 0.14, 2.0));
+        float twi = exp(-pow((ndotlRaw - 0.015) / 0.145, 2.0));
         vec3 twilight = uTwilightColor * twi * uTwilightIntensity;
 
-        vec3 ambient = albedo * vec3(0.014, 0.015, 0.018);
-        vec3 finalCol = (albedo * diff * 1.24 + limbGlow + twilight) * mix(0.03, 1.0, eclipse) + ambient;
+        // Subtle sculptural night-side relief so silhouettes never vanish into flat cutouts
+        vec3 ambient = albedo * vec3(0.018, 0.020, 0.026);
+        vec3 finalCol = (albedo * diff * 1.18 + limbGlow + twilight) * mix(0.03, 1.0, eclipse) + ambient;
 
         gl_FragColor = vec4(finalCol, 1.0);
+        ${LOGDEPTH_FRAG}
       }
     `,
   });
@@ -167,20 +166,24 @@ export function createUranusRingMaterial(ringMap: THREE.Texture): THREE.ShaderMa
       uSunDir: { value: new THREE.Vector3(1, 0, 0) },
     },
     vertexShader: /* glsl */ `
+      ${LOGDEPTH_VERT_PARS}
       varying vec2 vUv;
       void main() {
         vUv = uv;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        ${LOGDEPTH_VERT}
       }
     `,
     fragmentShader: /* glsl */ `
+      ${LOGDEPTH_FRAG_PARS}
       uniform sampler2D uRingMap;
       varying vec2 vUv;
       void main() {
         vec4 t = texture2D(uRingMap, vec2(vUv.x, 0.5));
-        float a = t.a * 0.42;
+        float a = t.a * 0.44;
         if (a < 0.01) discard;
-        gl_FragColor = vec4(t.rgb * 0.85, a);
+        gl_FragColor = vec4(t.rgb * 0.88, a);
+        ${LOGDEPTH_FRAG}
       }
     `,
   });

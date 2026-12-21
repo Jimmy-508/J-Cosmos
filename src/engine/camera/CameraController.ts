@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import type { BodyId, CameraMode, ScaleMode } from '../../types/cosmos';
 import type { EphemerisFrame, Vec3D } from '../astronomy/Ephemeris';
-import { AutoRoamDirector, enforceCollisionSafety } from './AutoRoamDirector';
+import {
+  AutoRoamDirector,
+  enforceCollisionSafety,
+  evaluateEarthAuroraPose,
+  evaluateEarthSunrisePose,
+  getAspectDistanceMultiplier,
+} from './AutoRoamDirector';
 
 function smootherstep(t: number): number {
   const c = Math.max(0, Math.min(1, t));
@@ -9,36 +15,34 @@ function smootherstep(t: number): number {
 }
 
 /**
- * Cinema-grade Floating-Origin Camera Controller:
- * - Completely decoupled from TimeEngine (moving/orbiting/flying never affects astronomy time)
+ * J-Cosmos V1.1 Responsive Floating-Origin Camera Controller:
+ * - Aspect-ratio aware framing: automatically adapts viewing distance & vertical headroom for
+ *   portrait phones (iPhone 16 393x852), landscape phones, and wide desktop screens!
  * - Smooth damped orbital controls (mouse drag, scroll wheel, touch orbit + pinch zoom)
- * - Smooth cubic-eased flights to any clicked celestial body or Solar System Panorama
- * - Seamless zero-jump handoff into and out of AutoRoamDirector
- * - Floating-Origin Float64 anchoring eliminates Float32 GPU jitter even at 30 AU in Astronomical Scale
+ * - Smooth curved cubic flights & zero-jump Auto-Roam handoff
+ * - Completely decoupled from TimeEngine
  */
 export class CameraController {
   public readonly roamDirector = new AutoRoamDirector();
 
   private mode: CameraMode = 'free';
   private focusBody: BodyId | null = 'earth';
+  private viewportAspect = 16 / 9;
 
-  // Orbital spherical state relative to current anchor (`anchorWorld`)
   private anchorWorld: Vec3D = { x: 0, y: 0, z: 0 };
-  private theta = 0.85; // azimuth
-  private phi = 1.32; // polar from +Y
+  private theta = 0.85;
+  private phi = 1.32;
   private radius = 5.6;
 
   private targetTheta = 0.85;
   private targetPhi = 1.32;
   private targetRadius = 5.6;
 
-  // Current Float64 world pose
   private camWorld: Vec3D = { x: 0, y: 0, z: 10 };
   private lookWorld: Vec3D = { x: 0, y: 0, z: 0 };
 
-  // Smooth flight transition state
   private flightElapsed = 0;
-  private flightDuration = 2.0;
+  private flightDuration = 2.1;
   private flightStartCam: Vec3D = { x: 0, y: 0, z: 0 };
   private flightStartLook: Vec3D = { x: 0, y: 0, z: 0 };
   private flightEndBody: BodyId | null = 'earth';
@@ -46,7 +50,6 @@ export class CameraController {
   private flightEndPhi = 1.32;
   private flightEndRadius = 5.6;
 
-  // Pointer & touch gesture tracking
   private isDragging = false;
   private pointerDownPos = { x: 0, y: 0 };
   private lastPointerPos = { x: 0, y: 0 };
@@ -70,7 +73,20 @@ export class CameraController {
     this.domElement = domElement;
     this.onBodyClick = callbacks.onBodyClick;
     this.onUserTakeover = callbacks.onUserTakeover;
+    this.viewportAspect = Math.max(0.3, domElement.clientWidth / Math.max(1, domElement.clientHeight));
     this.attachEvents();
+  }
+
+  public setViewportAspect(aspect: number): void {
+    const prevAspect = this.viewportAspect;
+    this.viewportAspect = Math.max(0.3, aspect);
+    // When rotating phone between portrait & landscape, rescale current radius proportionally
+    if (this.initialized && this.mode === 'free' && Math.abs(prevAspect - this.viewportAspect) > 0.15) {
+      const prevK = getAspectDistanceMultiplier(prevAspect, false);
+      const nextK = getAspectDistanceMultiplier(this.viewportAspect, false);
+      const ratio = nextK / Math.max(prevK, 0.1);
+      this.targetRadius *= ratio;
+    }
   }
 
   public getMode(): CameraMode {
@@ -86,7 +102,8 @@ export class CameraController {
   }
 
   /**
-   * Positions camera cleanly on initial launch framing Earth's sunlit crescent & twilight city lights!
+   * Initial hero framing of Earth: twilight crescent with glowing city lights, crisp clouds,
+   * sapphire-amber atmosphere rim, and polar aurora — sized gracefully for both desktop & iPhone 16!
    */
   public initializeAtEarth(frame: EphemerisFrame): void {
     if (this.initialized) return;
@@ -95,70 +112,96 @@ export class CameraController {
     const earth = frame.earth;
     this.anchorWorld = { ...earth.worldPos };
 
-    // Choose azimuth slightly toward Earth's sunlit twilight side so day, ocean glint,
-    // sunrise terminator, AND glowing city lights are all visible on the very first frame!
     const sunAz = Math.atan2(earth.trueSunDir.z, earth.trueSunDir.x);
-    this.theta = sunAz + 1.08;
-    this.phi = 1.32;
-    this.radius = earth.worldRadius * 3.15;
+    this.theta = sunAz + 1.15;
+    this.phi = 1.30;
+    const aspectK = getAspectDistanceMultiplier(this.viewportAspect, false);
+    this.radius = earth.worldRadius * 3.15 * aspectK;
 
     this.targetTheta = this.theta;
     this.targetPhi = this.phi;
     this.targetRadius = this.radius;
 
-    this.lookWorld = { ...this.anchorWorld };
-    this.camWorld = this.sphericalToWorld(this.anchorWorld, this.radius, this.theta, this.phi);
+    this.lookWorld = this.computeResponsiveAnchor(earth.worldPos, earth.worldRadius);
+    this.camWorld = this.sphericalToWorld(this.lookWorld, this.radius, this.theta, this.phi);
   }
 
   /**
-   * Smoothly flies the camera to inspect a celestial body along a curved sunlit framing angle.
+   * Positions camera immediately at an exact Earth Sunrise verification stage
+   * ('occluded' | 'partial' | 'full') without altering real-time astronomy!
    */
+  public jumpToSunriseVerification(
+    frame: EphemerisFrame,
+    stage: 'occluded' | 'partial' | 'full',
+  ): void {
+    this.roamDirector.stop();
+    this.mode = 'free';
+    this.focusBody = 'earth';
+    const u = stage === 'occluded' ? 0.02 : stage === 'partial' ? 0.45 : 0.96;
+    const pose = evaluateEarthSunrisePose(frame, u, this.viewportAspect);
+    this.camWorld = enforceCollisionSafety(pose.cam, frame);
+    this.lookWorld = { ...pose.target };
+    this.anchorWorld = { ...frame.earth.worldPos };
+    this.syncSphericalFromPose();
+  }
+
+  public jumpToAuroraVerification(frame: EphemerisFrame): void {
+    this.roamDirector.stop();
+    this.mode = 'free';
+    this.focusBody = 'earth';
+    const pose = evaluateEarthAuroraPose(frame, 0.35, this.viewportAspect);
+    this.camWorld = enforceCollisionSafety(pose.cam, frame);
+    this.lookWorld = { ...pose.target };
+    this.anchorWorld = { ...frame.earth.worldPos };
+    this.syncSphericalFromPose();
+  }
+
   public flyToBody(id: BodyId, frame: EphemerisFrame): void {
     if (this.mode === 'roam') {
       this.roamDirector.stop();
     }
     const target = frame[id];
     const sunAz =
-      id === 'sun' ? 0.8 : Math.atan2(target.trueSunDir.z, target.trueSunDir.x) + 0.72;
+      id === 'sun' ? 0.8 : Math.atan2(target.trueSunDir.z, target.trueSunDir.x) + 0.78;
 
-    const distMult =
+    const baseMult =
       id === 'sun'
         ? 4.2
         : id === 'saturn'
-          ? 4.8
+          ? 4.9
           : id === 'jupiter'
-            ? 3.7
+            ? 3.75
             : id === 'earth'
-              ? 3.1
+              ? 3.15
               : id === 'uranus'
-                ? 3.8
-                : 3.0;
+                ? 3.85
+                : 3.05;
+
+    const aspectK = getAspectDistanceMultiplier(this.viewportAspect, false);
 
     this.flightStartCam = { ...this.camWorld };
     this.flightStartLook = { ...this.lookWorld };
     this.flightEndBody = id;
     this.flightEndTheta = sunAz;
-    this.flightEndPhi = id === 'saturn' ? 1.18 : 1.32;
-    this.flightEndRadius = target.worldRadius * distMult;
+    this.flightEndPhi = id === 'saturn' ? 1.18 : 1.30;
+    this.flightEndRadius = target.worldRadius * baseMult * aspectK;
     this.flightElapsed = 0;
     this.flightDuration = 2.1;
     this.focusBody = id;
     this.mode = 'transition';
   }
 
-  /**
-   * Smoothly pulls out to a sweeping Solar System Overview panorama.
-   */
   public flyToOverview(frame: EphemerisFrame, scaleMode: ScaleMode): void {
     if (this.mode === 'roam') {
       this.roamDirector.stop();
     }
+    const aspectK = getAspectDistanceMultiplier(this.viewportAspect, false);
     this.flightStartCam = { ...this.camWorld };
     this.flightStartLook = { ...this.lookWorld };
     this.flightEndBody = null;
     this.flightEndTheta = this.theta + 0.35;
     this.flightEndPhi = 0.92;
-    this.flightEndRadius = scaleMode === 'viewing' ? 235 : 52000;
+    this.flightEndRadius = (scaleMode === 'viewing' ? 235 : 52000) * aspectK;
     this.flightElapsed = 0;
     this.flightDuration = 2.4;
     this.focusBody = null;
@@ -166,10 +209,6 @@ export class CameraController {
     this.mode = 'transition';
   }
 
-  /**
-   * Rescales viewing radius smoothly when toggling between Viewing Scale and Astronomical Scale
-   * so the focused body maintains the exact same apparent screen size!
-   */
   public onScaleModeChanged(oldFrame: EphemerisFrame, newFrame: EphemerisFrame, newScale: ScaleMode): void {
     const bodyId = this.focusBody;
     if (bodyId) {
@@ -179,10 +218,10 @@ export class CameraController {
       this.radius *= ratio;
       this.targetRadius *= ratio;
       this.anchorWorld = { ...newFrame[bodyId].worldPos };
-      this.lookWorld = { ...this.anchorWorld };
-      this.camWorld = this.sphericalToWorld(this.anchorWorld, this.radius, this.theta, this.phi);
+      this.lookWorld = this.computeResponsiveAnchor(this.anchorWorld, newR);
+      this.camWorld = this.sphericalToWorld(this.lookWorld, this.radius, this.theta, this.phi);
     } else {
-      const newDist = newScale === 'viewing' ? 235 : 52000;
+      const newDist = (newScale === 'viewing' ? 235 : 52000) * getAspectDistanceMultiplier(this.viewportAspect, false);
       this.radius = newDist;
       this.targetRadius = newDist;
       this.anchorWorld = { ...newFrame.sun.worldPos };
@@ -190,25 +229,17 @@ export class CameraController {
       this.camWorld = this.sphericalToWorld(this.anchorWorld, this.radius, this.theta, this.phi);
     }
 
-    // If auto-roam is running, smoothly re-anchor it to the new scale without jarring jumps
     if (this.mode === 'roam') {
       this.roamDirector.start(this.camWorld, this.lookWorld, this.focusBody);
     }
   }
 
-  /**
-   * Enters idle Auto-Roam seamlessly from the EXACT current camera pose.
-   */
-  public enterAutoRoam(): void {
-    if (this.mode === 'roam') return;
+  public enterAutoRoam(forcedShotId?: string): void {
+    if (this.mode === 'roam' && !forcedShotId) return;
     this.mode = 'roam';
-    this.roamDirector.start(this.camWorld, this.lookWorld, this.focusBody);
+    this.roamDirector.start(this.camWorld, this.lookWorld, this.focusBody, forcedShotId);
   }
 
-  /**
-   * Immediately exits Auto-Roam upon user input, retaining the EXACT current viewpoint,
-   * celestial target, and universe time with zero jump!
-   */
   public exitAutoRoamSeamlessly(frame: EphemerisFrame): void {
     if (this.mode !== 'roam') return;
     const roamFocus = this.roamDirector.getFocusedBody();
@@ -217,9 +248,123 @@ export class CameraController {
 
     this.focusBody = roamFocus;
     this.anchorWorld = roamFocus ? { ...frame[roamFocus].worldPos } : { ...frame.sun.worldPos };
+    this.syncSphericalFromPose();
+  }
 
-    // Convert current world camera position into spherical coords around the current anchor
-    // so dragging & zooming resumes continuously from the exact pixel on screen!
+  public update(
+    dt: number,
+    frame: EphemerisFrame,
+    camera: THREE.PerspectiveCamera,
+    scaleMode: ScaleMode,
+  ): void {
+    if (!this.initialized) {
+      this.initializeAtEarth(frame);
+    }
+
+    if (this.mode === 'roam') {
+      const res = this.roamDirector.update(dt, frame, scaleMode, this.viewportAspect);
+      this.camWorld = res.cam;
+      this.lookWorld = res.target;
+      this.focusBody = res.focusBody;
+    } else if (this.mode === 'transition') {
+      this.flightElapsed += dt;
+      const u = smootherstep(this.flightElapsed / this.flightDuration);
+      const endCenter = this.flightEndBody ? frame[this.flightEndBody].worldPos : frame.sun.worldPos;
+      const endR = this.flightEndBody ? frame[this.flightEndBody].worldRadius : 10;
+      const endLook = this.flightEndBody
+        ? this.computeResponsiveAnchor(endCenter, endR)
+        : endCenter;
+      const endCam = this.sphericalToWorld(
+        endLook,
+        this.flightEndRadius,
+        this.flightEndTheta,
+        this.flightEndPhi,
+      );
+
+      const dx = endCam.x - this.flightStartCam.x;
+      const dy = endCam.y - this.flightStartCam.y;
+      const dz = endCam.z - this.flightStartCam.z;
+      const dist = Math.hypot(dx, dy, dz);
+      const arcLift = Math.sin(u * Math.PI) * Math.min(dist * 0.14, 38);
+
+      this.camWorld = {
+        x: this.flightStartCam.x + dx * u,
+        y: this.flightStartCam.y + dy * u + arcLift,
+        z: this.flightStartCam.z + dz * u,
+      };
+      this.lookWorld = {
+        x: this.flightStartLook.x + (endLook.x - this.flightStartLook.x) * u,
+        y: this.flightStartLook.y + (endLook.y - this.flightStartLook.y) * u,
+        z: this.flightStartLook.z + (endLook.z - this.flightStartLook.z) * u,
+      };
+
+      this.camWorld = enforceCollisionSafety(this.camWorld, frame);
+
+      if (this.flightElapsed >= this.flightDuration) {
+        this.mode = 'free';
+        this.anchorWorld = { ...endCenter };
+        this.lookWorld = { ...endLook };
+        this.theta = this.flightEndTheta;
+        this.targetTheta = this.flightEndTheta;
+        this.phi = this.flightEndPhi;
+        this.targetPhi = this.flightEndPhi;
+        this.radius = this.flightEndRadius;
+        this.targetRadius = this.flightEndRadius;
+      }
+    } else {
+      const center = this.focusBody ? frame[this.focusBody].worldPos : frame.sun.worldPos;
+      const bodyR = this.focusBody ? frame[this.focusBody].worldRadius : 10;
+      const desiredLook = this.focusBody
+        ? this.computeResponsiveAnchor(center, bodyR)
+        : center;
+
+      const minR = this.focusBody
+        ? bodyR * (this.focusBody === 'sun' ? 1.8 : 1.38)
+        : scaleMode === 'viewing'
+          ? 24
+          : 400;
+      const maxR = scaleMode === 'viewing' ? 760 : 520000;
+
+      this.targetRadius = THREE.MathUtils.clamp(this.targetRadius, minR, maxR);
+      this.targetPhi = THREE.MathUtils.clamp(this.targetPhi, 0.08, Math.PI - 0.08);
+
+      const damp = 1 - Math.exp(-9.5 * dt);
+      this.theta += (this.targetTheta - this.theta) * damp;
+      this.phi += (this.targetPhi - this.phi) * damp;
+      this.radius += (this.targetRadius - this.radius) * damp;
+
+      const anchorDamp = 1 - Math.exp(-5.5 * dt);
+      this.anchorWorld = { ...center };
+      this.lookWorld.x += (desiredLook.x - this.lookWorld.x) * anchorDamp;
+      this.lookWorld.y += (desiredLook.y - this.lookWorld.y) * anchorDamp;
+      this.lookWorld.z += (desiredLook.z - this.lookWorld.z) * anchorDamp;
+
+      this.camWorld = this.sphericalToWorld(this.lookWorld, this.radius, this.theta, this.phi);
+      this.camWorld = enforceCollisionSafety(this.camWorld, frame);
+    }
+
+    camera.position.set(
+      this.camWorld.x - this.lookWorld.x,
+      this.camWorld.y - this.lookWorld.y,
+      this.camWorld.z - this.lookWorld.z,
+    );
+    camera.lookAt(0, 0, 0);
+  }
+
+  /**
+   * On portrait mobile viewports, gently shifts vertical lookTarget slightly above planet center
+   * so the planet rests gracefully in the lower-middle sweet spot, keeping the upper luxury clock clear!
+   */
+  private computeResponsiveAnchor(center: Vec3D, bodyR: number): Vec3D {
+    if (this.viewportAspect >= 0.85) return { ...center };
+    return {
+      x: center.x,
+      y: center.y + bodyR * 0.24,
+      z: center.z,
+    };
+  }
+
+  private syncSphericalFromPose(): void {
     const dx = this.camWorld.x - this.lookWorld.x;
     const dy = this.camWorld.y - this.lookWorld.y;
     const dz = this.camWorld.z - this.lookWorld.z;
@@ -233,104 +378,6 @@ export class CameraController {
     this.targetTheta = theta;
     this.phi = phi;
     this.targetPhi = phi;
-  }
-
-  /**
-   * Updates camera pose and writes camera-relative Floating-Origin coordinates into the Three.js Camera.
-   */
-  public update(
-    dt: number,
-    frame: EphemerisFrame,
-    camera: THREE.PerspectiveCamera,
-    scaleMode: ScaleMode,
-  ): void {
-    if (!this.initialized) {
-      this.initializeAtEarth(frame);
-    }
-
-    if (this.mode === 'roam') {
-      const res = this.roamDirector.update(dt, frame, scaleMode);
-      this.camWorld = res.cam;
-      this.lookWorld = res.target;
-      this.focusBody = res.focusBody;
-    } else if (this.mode === 'transition') {
-      this.flightElapsed += dt;
-      const u = smootherstep(this.flightElapsed / this.flightDuration);
-      const endAnchor = this.flightEndBody ? frame[this.flightEndBody].worldPos : frame.sun.worldPos;
-      const endCam = this.sphericalToWorld(
-        endAnchor,
-        this.flightEndRadius,
-        this.flightEndTheta,
-        this.flightEndPhi,
-      );
-
-      // Gentle arc lift for sweeping spaceflight feel
-      const dx = endCam.x - this.flightStartCam.x;
-      const dy = endCam.y - this.flightStartCam.y;
-      const dz = endCam.z - this.flightStartCam.z;
-      const dist = Math.hypot(dx, dy, dz);
-      const arcLift = Math.sin(u * Math.PI) * Math.min(dist * 0.14, 38);
-
-      this.camWorld = {
-        x: this.flightStartCam.x + dx * u,
-        y: this.flightStartCam.y + dy * u + arcLift,
-        z: this.flightStartCam.z + dz * u,
-      };
-      this.lookWorld = {
-        x: this.flightStartLook.x + (endAnchor.x - this.flightStartLook.x) * u,
-        y: this.flightStartLook.y + (endAnchor.y - this.flightStartLook.y) * u,
-        z: this.flightStartLook.z + (endAnchor.z - this.flightStartLook.z) * u,
-      };
-
-      this.camWorld = enforceCollisionSafety(this.camWorld, frame);
-
-      if (this.flightElapsed >= this.flightDuration) {
-        this.mode = 'free';
-        this.anchorWorld = { ...endAnchor };
-        this.theta = this.flightEndTheta;
-        this.targetTheta = this.flightEndTheta;
-        this.phi = this.flightEndPhi;
-        this.targetPhi = this.flightEndPhi;
-        this.radius = this.flightEndRadius;
-        this.targetRadius = this.flightEndRadius;
-      }
-    } else {
-      // Free damped orbital exploration following focused body in real time
-      const anchor = this.focusBody ? frame[this.focusBody].worldPos : frame.sun.worldPos;
-      const minR = this.focusBody
-        ? frame[this.focusBody].worldRadius * (this.focusBody === 'sun' ? 1.8 : 1.38)
-        : scaleMode === 'viewing'
-          ? 24
-          : 400;
-      const maxR = scaleMode === 'viewing' ? 680 : 480000;
-
-      this.targetRadius = THREE.MathUtils.clamp(this.targetRadius, minR, maxR);
-      this.targetPhi = THREE.MathUtils.clamp(this.targetPhi, 0.08, Math.PI - 0.08);
-
-      // Exponential smoothing independent of frame rate
-      const damp = 1 - Math.exp(-9.5 * dt);
-      this.theta += (this.targetTheta - this.theta) * damp;
-      this.phi += (this.targetPhi - this.phi) * damp;
-      this.radius += (this.targetRadius - this.radius) * damp;
-
-      // Smoothly converge lookWorld toward focused body anchor (prevents snap after exiting off-center roam!)
-      const anchorDamp = 1 - Math.exp(-5.0 * dt);
-      this.anchorWorld = { ...anchor };
-      this.lookWorld.x += (anchor.x - this.lookWorld.x) * anchorDamp;
-      this.lookWorld.y += (anchor.y - this.lookWorld.y) * anchorDamp;
-      this.lookWorld.z += (anchor.z - this.lookWorld.z) * anchorDamp;
-
-      this.camWorld = this.sphericalToWorld(this.lookWorld, this.radius, this.theta, this.phi);
-      this.camWorld = enforceCollisionSafety(this.camWorld, frame);
-    }
-
-    // Apply Floating-Origin coordinates to Three.js camera (lookWorld sits at GPU origin (0,0,0)!)
-    camera.position.set(
-      this.camWorld.x - this.lookWorld.x,
-      this.camWorld.y - this.lookWorld.y,
-      this.camWorld.z - this.lookWorld.z,
-    );
-    camera.lookAt(0, 0, 0);
   }
 
   private sphericalToWorld(center: Vec3D, r: number, theta: number, phi: number): Vec3D {
@@ -387,7 +434,7 @@ export class CameraController {
       }
     }
 
-    const sensitivity = 0.0052;
+    const sensitivity = this.viewportAspect < 0.85 ? 0.0068 : 0.0052;
     this.targetTheta += dx * sensitivity;
     this.targetPhi -= dy * sensitivity;
   };

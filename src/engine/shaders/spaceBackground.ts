@@ -1,4 +1,11 @@
 import * as THREE from 'three';
+import {
+  LOGDEPTH_FRAG,
+  LOGDEPTH_FRAG_PARS,
+  LOGDEPTH_VERT,
+  LOGDEPTH_VERT_PARS,
+  SIMPLEX_3D_GLSL,
+} from './shaderCommon';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -12,28 +19,36 @@ function mulberry32(seed: number): () => number {
 }
 
 /**
- * Creates a serene, low-saturation deep-space Milky Way dome aligned approximately
- * to the real Galactic Plane (60.2° inclined to the Ecliptic) with rich deep-black negative space.
+ * J-Cosmos V1.1 Deep-Space Milky Way, Subtle Nebulae & Interstellar Dust Dome:
+ * - Preserves deep velvety cosmic black while adding real photographic spatial depth:
+ *   * Soft, luminous Milky Way galactic band (aligned ~60.2° to J2000 Ecliptic)
+ *   * Low-saturation indigo-blue, muted violet-amethyst, and warm golden star-forming nebula wisps
+ *   * Subtle dark interstellar dust rifts carving contrast along the galactic equator
+ * - Serene, realistic, healing — NEVER gaudy or over-saturated sci-fi neon!
  */
 export function createMilkyWayDome(milkyWayMap: THREE.Texture): THREE.Mesh {
-  const geo = new THREE.SphereGeometry(950000, 48, 32);
+  const geo = new THREE.SphereGeometry(950000, 64, 42);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
       uMap: { value: milkyWayMap },
-      uExposure: { value: 0.44 },
+      uExposure: { value: 0.62 },
     },
     vertexShader: /* glsl */ `
+      ${LOGDEPTH_VERT_PARS}
       varying vec2 vUv;
       varying vec3 vDir;
       void main() {
         vUv = uv;
         vDir = normalize(position);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        ${LOGDEPTH_VERT}
       }
     `,
     fragmentShader: /* glsl */ `
+      ${LOGDEPTH_FRAG_PARS}
+      ${SIMPLEX_3D_GLSL}
       uniform sampler2D uMap;
       uniform float uExposure;
       varying vec2 vUv;
@@ -41,23 +56,36 @@ export function createMilkyWayDome(milkyWayMap: THREE.Texture): THREE.Mesh {
 
       void main() {
         vec3 tex = texture2D(uMap, vUv).rgb;
-        // Compress darks to preserve deep velvety black negative space & calm contrast
-        vec3 shaped = pow(max(tex, vec3(0.0)), vec3(1.55)) * uExposure;
-        // Subtle desaturation toward cool cosmic twilight tones (avoid neon/garish hues)
-        float lum = dot(shaped, vec3(0.299, 0.587, 0.114));
-        vec3 calm = mix(vec3(lum) * vec3(0.88, 0.93, 1.05), shaped, 0.62);
+        // Preserve deep cosmic black floor while revealing delicate Milky Way cloud structure (NaN-safe spow3!)
+        vec3 mw = spow3(max(tex, vec3(0.0)), vec3(1.42)) * uExposure;
+        float mwLum = dot(mw, vec3(0.299, 0.587, 0.114));
 
-        // Ultra-subtle distant nebula whisper along galactic band
-        float band = exp(-pow(vDir.y * 3.2, 2.0));
-        vec3 dustTint = vec3(0.012, 0.016, 0.026) * band * smoothstep(0.02, 0.25, lum);
+        vec3 coolMw = vec3(mwLum) * vec3(0.84, 0.91, 1.08);
+        vec3 gradedMw = mix(coolMw, mw * vec3(1.04, 0.98, 0.94), 0.72);
 
-        gl_FragColor = vec4(calm + dustTint, 1.0);
+        float galBand = exp(-pow(vDir.y * 3.1, 2.0));
+        float wideHalo = exp(-pow(vDir.y * 1.45, 2.0));
+
+        float n1 = fbm(vDir * 2.6 + vec3(1.4, -0.7, 2.1)) * 0.5 + 0.5;
+        float n2 = fbm(vDir * 5.2 + vec3(n1 * 1.1, 0.5, -1.8)) * 0.5 + 0.5;
+        float dustRift = smoothstep(0.46, 0.74, fbm(vDir * 6.8 + vec3(-2.3, 1.1, 0.9)) * 0.5 + 0.5);
+
+        // Photorealistic low-saturation deep-space nebulae & interstellar dust (calm & deep, never loud)
+        vec3 blueNeb = vec3(0.026, 0.048, 0.105) * smoothstep(0.44, 0.84, n1) * wideHalo;
+        vec3 violetNeb = vec3(0.036, 0.024, 0.062) * smoothstep(0.50, 0.88, n2) * (0.30 + 0.70 * wideHalo);
+        vec3 warmGoldDust = vec3(0.075, 0.054, 0.034) * smoothstep(0.52, 0.86, n1 * n2 * 1.35) * galBand;
+
+        float darkLaneMask = 1.0 - dustRift * galBand * 0.52;
+        vec3 deepSpaceBase = vec3(0.006, 0.009, 0.017);
+        vec3 finalCol = deepSpaceBase + (gradedMw + blueNeb + violetNeb + warmGoldDust) * darkLaneMask;
+
+        gl_FragColor = vec4(finalCol, 1.0);
+        ${LOGDEPTH_FRAG}
       }
     `,
   });
 
   const mesh = new THREE.Mesh(geo, mat);
-  // Tilt galactic plane ~60.2° relative to J2000 Ecliptic
   mesh.rotation.set(1.05, 0.48, 0.32);
   mesh.frustumCulled = false;
   mesh.renderOrder = -100;
@@ -65,38 +93,36 @@ export function createMilkyWayDome(milkyWayMap: THREE.Texture): THREE.Mesh {
 }
 
 /**
- * Multi-layer 3D Parallax Starfield with physically inspired stellar blackbody color temperatures
- * (O/B blue-white, A white, F/G cream-yellow, K amber, M soft coral), realistic magnitude distribution,
- * and serene pinpoint radiance (no noisy twinkling particles).
+ * J-Cosmos V1.1 Multi-Depth Parallax Blackbody Starfield:
+ * - 16,000 stars spanning 3 parallax shells with physically authentic spectral temperatures
+ * - Realistic magnitude hierarchy: crisp faint star dust + luminous navigational stars with soft halos
+ * - Full logarithmic depth buffer support
  */
-export function createParallaxStarfield(starCount = 12000): THREE.Points {
+export function createParallaxStarfield(starCount = 16000): THREE.Points {
   const rng = mulberry32(20261221);
   const positions = new Float32Array(starCount * 3);
   const colors = new Float32Array(starCount * 3);
   const sizes = new Float32Array(starCount);
   const brightness = new Float32Array(starCount);
 
-  // Realistic stellar blackbody spectral palette (O, B, A, F, G, K, M)
   const palette: Array<[number, number, number]> = [
-    [0.68, 0.80, 1.0],  // O/B blue-white
-    [0.84, 0.90, 1.0],  // B/A cool white
+    [0.64, 0.78, 1.0],  // O/B blue-white (Rigel, Spica)
+    [0.82, 0.89, 1.0],  // B/A cool white (Vega, Sirius)
     [0.98, 0.98, 1.0],  // A pure white
-    [1.0, 0.96, 0.88],  // F/G warm white
-    [1.0, 0.88, 0.72],  // K champagne-amber
-    [1.0, 0.74, 0.56],  // M soft coral-gold
+    [1.0, 0.96, 0.86],  // F/G warm cream (Capella)
+    [1.0, 0.85, 0.66],  // K champagne-amber (Arcturus)
+    [1.0, 0.70, 0.50],  // M soft coral-gold (Betelgeuse, Antares)
   ];
 
-  // Galactic plane basis so ~38% of stars subtly concentrate along the Milky Way plane
   const galQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(1.05, 0.48, 0.32));
   const tmp = new THREE.Vector3();
 
   for (let i = 0; i < starCount; i++) {
-    const inGalacticPlane = rng() < 0.38;
+    const inGalacticPlane = rng() < 0.44;
     const phi = rng() * Math.PI * 2;
     let cosTheta: number;
     if (inGalacticPlane) {
-      // Gaussian-like concentration near galactic equator
-      const g = (rng() + rng() + rng() - 1.5) * 0.24;
+      const g = (rng() + rng() + rng() - 1.5) * 0.22;
       cosTheta = Math.max(-1, Math.min(1, g));
     } else {
       cosTheta = rng() * 2 - 1;
@@ -107,12 +133,11 @@ export function createParallaxStarfield(starCount = 12000): THREE.Points {
       tmp.applyQuaternion(galQuat);
     }
 
-    // Three depth bands for gentle parallax during orbital sweeps (far enough never to collide with planets)
     const layerRoll = rng();
     const radius =
-      layerRoll < 0.12
+      layerRoll < 0.14
         ? 420000 + rng() * 140000
-        : layerRoll < 0.45
+        : layerRoll < 0.48
           ? 580000 + rng() * 160000
           : 760000 + rng() * 150000;
 
@@ -120,15 +145,14 @@ export function createParallaxStarfield(starCount = 12000): THREE.Points {
     positions[i * 3 + 1] = tmp.y * radius;
     positions[i * 3 + 2] = tmp.z * radius;
 
-    // Power-law visual magnitude distribution: many crisp faint stars, few luminous navigational stars
-    const magRoll = Math.pow(rng(), 4.2);
-    sizes[i] = 1.15 + magRoll * 4.4;
-    brightness[i] = 0.26 + magRoll * 0.74;
+    // Power-law visual magnitude distribution: rich field of fine stars + select hero navigational stars
+    const magRoll = Math.pow(rng(), 4.5);
+    sizes[i] = 1.05 + magRoll * 5.2;
+    brightness[i] = 0.24 + magRoll * 0.76;
 
-    // Weighted spectral class
     const specRoll = rng();
     const specIdx =
-      specRoll < 0.08 ? 0 : specRoll < 0.22 ? 1 : specRoll < 0.48 ? 2 : specRoll < 0.72 ? 3 : specRoll < 0.90 ? 4 : 5;
+      specRoll < 0.10 ? 0 : specRoll < 0.26 ? 1 : specRoll < 0.50 ? 2 : specRoll < 0.72 ? 3 : specRoll < 0.89 ? 4 : 5;
     const c = palette[specIdx];
     colors[i * 3] = c[0];
     colors[i * 3 + 1] = c[1];
@@ -149,6 +173,7 @@ export function createParallaxStarfield(starCount = 12000): THREE.Points {
       uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
     },
     vertexShader: /* glsl */ `
+      ${LOGDEPTH_VERT_PARS}
       attribute float aSize;
       attribute float aBrightness;
       attribute vec3 color;
@@ -160,21 +185,24 @@ export function createParallaxStarfield(starCount = 12000): THREE.Points {
         vBrightness = aBrightness;
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
         gl_Position = projectionMatrix * mvPosition;
-        gl_PointSize = clamp(aSize * uPixelRatio, 1.0, 9.0);
+        gl_PointSize = clamp(aSize * uPixelRatio, 1.0, 10.5);
+        ${LOGDEPTH_VERT}
       }
     `,
     fragmentShader: /* glsl */ `
+      ${LOGDEPTH_FRAG_PARS}
       varying vec3 vColor;
       varying float vBrightness;
       void main() {
         vec2 p = (gl_PointCoord - 0.5) * 2.0;
         float r = length(p);
         if (r > 1.0) discard;
-        // Soft airy-disk pinpoint profile — tranquil, crisp, zero hard pixel squares
-        float core = exp(-r * r * 7.5);
-        float halo = exp(-r * 3.0) * 0.35;
+        // Crisp pinpoint airy core + whisper-soft halo on bright navigational stars
+        float core = exp(-r * r * 9.0);
+        float halo = exp(-r * 3.2) * (0.24 + 0.24 * vBrightness);
         float alpha = (core + halo) * vBrightness;
         gl_FragColor = vec4(vColor * alpha, clamp(alpha, 0.0, 1.0));
+        ${LOGDEPTH_FRAG}
       }
     `,
   });
@@ -194,13 +222,11 @@ export interface AsteroidBeltHandle {
 
 /**
  * Main Asteroid Belt between Mars (1.52 AU) and Jupiter (5.20 AU):
- * - Irregular sculpted rocky icosahedra rendered in a single InstancedMesh draw call
- * - Automatically remaps orbital radii cleanly between Viewing Scale and Astronomical Scale.
+ * - Now depth-tests 100% accurately against all custom planets & Sun (zero foreground speckles!)
  */
-export function createAsteroidBelt(count = 2400): AsteroidBeltHandle {
+export function createAsteroidBelt(count = 2200): AsteroidBeltHandle {
   const rng = mulberry32(424242);
 
-  // Sculpted irregular rock geometry (low-poly icosahedron with seeded vertex displacement)
   const baseGeo = new THREE.IcosahedronGeometry(1, 1);
   const posAttr = baseGeo.attributes.position;
   for (let i = 0; i < posAttr.count; i++) {
@@ -213,26 +239,24 @@ export function createAsteroidBelt(count = 2400): AsteroidBeltHandle {
   baseGeo.computeVertexNormals();
 
   const mat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color('#8e857a'),
+    color: new THREE.Color('#867e75'),
     roughness: 0.94,
-    metalness: 0.06,
+    metalness: 0.05,
     flatShading: true,
   });
 
   const mesh = new THREE.InstancedMesh(baseGeo, mat, count);
   mesh.frustumCulled = false;
 
-  // Store orbital parameters per asteroid
-  const params = new Float32Array(count * 7); // [rAU, angle0, inclRad, ySpread, scale, rotX, rotY]
+  const params = new Float32Array(count * 7);
   const color = new THREE.Color();
 
   for (let i = 0; i < count; i++) {
-    // Realistic belt density peaking around 2.3 - 3.1 AU
     const rAU = 2.15 + (rng() + rng()) * 0.55;
     const angle0 = rng() * Math.PI * 2;
-    const inclRad = (rng() - 0.5) * 0.16;
-    const ySpread = (rng() - 0.5) * 0.28;
-    const scale = 0.055 + Math.pow(rng(), 3.2) * 0.24;
+    const inclRad = (rng() - 0.5) * 0.14;
+    const ySpread = (rng() - 0.5) * 0.22;
+    const scale = 0.045 + Math.pow(rng(), 3.4) * 0.18;
     const rotX = rng() * Math.PI * 2;
     const rotY = rng() * Math.PI * 2;
 
@@ -244,8 +268,7 @@ export function createAsteroidBelt(count = 2400): AsteroidBeltHandle {
     params[i * 7 + 5] = rotX;
     params[i * 7 + 6] = rotY;
 
-    // Subtle rocky grey / carbonaceous / silicate albedo variation
-    const shade = 0.42 + rng() * 0.36;
+    const shade = 0.40 + rng() * 0.34;
     color.setRGB(shade * 1.05, shade * 0.98, shade * 0.9);
     mesh.setColorAt(i, color);
   }
@@ -267,11 +290,10 @@ export function createAsteroidBelt(count = 2400): AsteroidBeltHandle {
       let y: number;
       let s: number;
       if (mode === 'viewing') {
-        // Map 2.15..3.25 AU cleanly between Mars (78) and Jupiter (140) -> 98..118
         const norm = (rAU - 2.15) / 1.1;
         radius = 98 + norm * 22;
-        y = Math.sin(angle) * radius * Math.sin(incl) + ySpread * 3.8;
-        s = baseScale * 0.44;
+        y = Math.sin(angle) * radius * Math.sin(incl) + ySpread * 3.4;
+        s = baseScale * 0.42;
       } else {
         radius = rAU * astroUnitsPerAU;
         y = Math.sin(angle) * radius * Math.sin(incl) + ySpread * astroUnitsPerAU * 0.08;
@@ -287,7 +309,6 @@ export function createAsteroidBelt(count = 2400): AsteroidBeltHandle {
     mesh.instanceMatrix.needsUpdate = true;
   };
 
-  // Slow collective Keplerian precession (~4.6 year mean period -> 0.0037 rad/day)
   const updateRotation = (simDays: number) => {
     mesh.rotation.y = (simDays / 1680) * Math.PI * 2;
   };

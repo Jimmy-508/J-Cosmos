@@ -13,7 +13,7 @@ import type {
   TimeSnapshot,
 } from './types/cosmos';
 
-const SETTINGS_STORAGE_KEY = 'j-cosmos-settings-v1';
+const SETTINGS_STORAGE_KEY = 'j-cosmos-settings-v1-1';
 
 const DEFAULT_SETTINGS: AppSettings = {
   scaleMode: 'viewing',
@@ -21,17 +21,19 @@ const DEFAULT_SETTINGS: AppSettings = {
   fpsLimit: 60,
   showLabels: false,
   showOrbits: true,
+  showMeteors: true, // Subtle low-frequency shooting stars enabled by default in V1.1
   clock: {
     enabled: true,
     format24h: true,
+    showSeconds: false, // HH:MM primary focal point; seconds optional secondary element
     position: 'top-right',
     size: 'md',
     colorPreset: 'champagne',
-    opacity: 0.9,
+    opacity: 0.92,
     antiBurnIn: true,
   },
   audio: {
-    enabled: false, // Silent by default per specification
+    enabled: false, // Silent by default
     volume: 0.35,
   },
   autoRoam: {
@@ -85,7 +87,6 @@ export const App: React.FC = () => {
     clockBackdropLuminance: 0,
   });
 
-  // Boot 3D Cosmos Engine once
   useEffect(() => {
     const host = canvasHostRef.current;
     if (!host) return;
@@ -107,7 +108,6 @@ export const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Propagate settings updates to engine & persist cleanly
   const handleSettingsChange = useCallback((next: AppSettings) => {
     setSettings(next);
     engineRef.current?.updateSettings(next);
@@ -118,7 +118,6 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Track browser fullscreen state
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener('fullscreenchange', onFsChange);
@@ -133,7 +132,7 @@ export const App: React.FC = () => {
         await document.exitFullscreen();
       }
     } catch {
-      // Fullscreen may be blocked in embedded contexts
+      // Fullscreen may be unavailable on iOS Safari
     }
   }, []);
 
@@ -179,24 +178,20 @@ export const App: React.FC = () => {
 
   return (
     <main className="cosmos-viewport">
-      {/* Real-time 3D WebGL Canvas */}
       <div ref={canvasHostRef} className="cosmos-canvas-host" />
 
-      {/* Projected 3D Celestial Labels (hidden during idle auto-roam) */}
       <LabelsOverlay
         labels={labels}
         visible={settings.showLabels && !isIdle}
         onSelectBody={handleSelectBody}
       />
 
-      {/* Luxury Timepiece Overlay — independent of Free Exploration & Auto-Roam */}
       <ClockOverlay
         settings={settings.clock}
         timeSnapshot={timeSnapshot}
         backdropLuminance={stats.clockBackdropLuminance}
       />
 
-      {/* Understated Celestial Telemetry Pill (fades out cleanly on 10s idle) */}
       <BodyTelemetryPill
         focusBody={focusBody}
         telemetry={telemetry}
@@ -208,7 +203,6 @@ export const App: React.FC = () => {
         hidden={isIdle}
       />
 
-      {/* Floating Minimal Frosted-Glass Dock (fades out cleanly on 10s idle) */}
       <GlassDock
         settings={settings}
         focusBody={focusBody}
@@ -227,7 +221,6 @@ export const App: React.FC = () => {
         onToggleFullscreen={handleToggleFullscreen}
       />
 
-      {/* Understated Designer Signature */}
       <footer className="watermark">© Designed by Jimmy Lin</footer>
     </main>
   );

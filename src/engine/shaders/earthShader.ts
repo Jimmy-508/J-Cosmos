@@ -1,13 +1,20 @@
 import * as THREE from 'three';
+import {
+  LOGDEPTH_FRAG,
+  LOGDEPTH_FRAG_PARS,
+  LOGDEPTH_VERT,
+  LOGDEPTH_VERT_PARS,
+  SIMPLEX_3D_GLSL,
+} from './shaderCommon';
 
 /**
- * Cinema-grade Earth Surface Shader:
- * - High-resolution daylight albedo with procedural land micro-relief normal perturbation
- * - Physically inspired ocean specular sunglint derived directly from daymap RGB chromaticity
- * - Warm Rayleigh amber-crimson sunrise/sunset twilight band along the real-time terminator
- * - Nighttime city lights strictly synchronized to the true dark hemisphere & softened by clouds
- * - Cloud shadow projection onto Earth's surface
- * - Real-time Moon eclipse shadow (solar eclipse umbra/penumbra)
+ * J-Cosmos V1.1 Cinema-Grade Earth Surface Shader:
+ * - Full logarithmic depth buffer support (zero depth mismatch with standard meshes)
+ * - Hardware seamless UV wrapping (zero fract() seam/mip artifacts)
+ * - Soft multi-hue Rayleigh sunrise/sunset terminator (warm ivory -> amber-gold -> cobalt twilight)
+ * - Sculptural moonlit/starlit night hemisphere (retains natural continent/ocean depth!)
+ * - Crisp glowing warm-gold city lights with cloud occlusion & subtle atmospheric bloom
+ * - Ocean Fresnel sunglint & real-time lunar eclipse shadow
  */
 export function createEarthSurfaceMaterial(
   dayMap: THREE.Texture,
@@ -21,12 +28,12 @@ export function createEarthSurfaceMaterial(
       uCloudMap: { value: cloudMap },
       uSunDir: { value: new THREE.Vector3(1, 0, 0) },
       uCloudOffset: { value: 0 },
-      uEclipseOrigin: { value: new THREE.Vector3(0, 0, 0) },
       uEclipseOccluderPos: { value: new THREE.Vector3(1e9, 0, 0) },
       uEclipseOccluderRadius: { value: 0 },
       uSunAngularRadius: { value: 0.00465 },
     },
     vertexShader: /* glsl */ `
+      ${LOGDEPTH_VERT_PARS}
       varying vec2 vUv;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
@@ -38,9 +45,11 @@ export function createEarthSurfaceMaterial(
         vWorldPos = wp.xyz;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
         gl_Position = projectionMatrix * viewMatrix * wp;
+        ${LOGDEPTH_VERT}
       }
     `,
     fragmentShader: /* glsl */ `
+      ${LOGDEPTH_FRAG_PARS}
       uniform sampler2D uDayMap;
       uniform sampler2D uNightMap;
       uniform sampler2D uCloudMap;
@@ -74,83 +83,107 @@ export function createEarthSurfaceMaterial(
 
         vec3 dayCol = texture2D(uDayMap, vUv).rgb;
         vec3 nightCol = texture2D(uNightMap, vUv).rgb;
-        vec2 cloudUv = vec2(fract(vUv.x + uCloudOffset), vUv.y);
+        vec2 cloudUv = vec2(vUv.x + uCloudOffset, vUv.y);
         float cloudCover = texture2D(uCloudMap, cloudUv).r;
 
-        // Estimate ocean mask directly from Blue Marble chromaticity (deep oceans have strong blue dominance)
+        // Ocean mask derived from Blue Marble chromaticity (deep oceans have strong blue dominance)
         float maxRG = max(dayCol.r, dayCol.g);
         float blueExcess = dayCol.b - maxRG;
-        float oceanMask = smoothstep(0.025, 0.095, blueExcess) * smoothstep(0.45, 0.25, dayCol.r);
-        // Exclude bright polar ice caps from ocean specular
+        float oceanMask = smoothstep(0.022, 0.095, blueExcess) * smoothstep(0.46, 0.24, dayCol.r);
         float iceMask = smoothstep(0.62, 0.78, min(dayCol.r, min(dayCol.g, dayCol.b)));
         oceanMask *= (1.0 - iceMask);
 
-        // Subtle landmass micro-relief via screen-space luminance gradient
-        float h = dot(dayCol, vec3(0.3, 0.55, 0.15));
-        vec3 dpdx = dFdx(vWorldPos);
-        vec3 dpdy = dFdy(vWorldPos);
-        float dhdx = dFdx(h);
-        float dhdy = dFdy(h);
-        vec3 surfGrad = (dhdx * cross(dpdy, N) + dhdy * cross(N, dpdx));
-        float bumpStrength = (1.0 - oceanMask) * 0.22;
-        vec3 N_bumped = normalize(N - surfGrad * bumpStrength);
+        // Safe landmass micro-relief via 4-tap UV luminance gradient (zero dFdx NaN artifacts on mobile!)
+        vec2 du = vec2(0.0005, 0.0);
+        vec2 dv = vec2(0.0, 0.0005);
+        float hL = dot(texture2D(uDayMap, vUv - du).rgb, vec3(0.3, 0.55, 0.15));
+        float hR = dot(texture2D(uDayMap, vUv + du).rgb, vec3(0.3, 0.55, 0.15));
+        float hD = dot(texture2D(uDayMap, vec2(vUv.x, max(0.001, vUv.y - dv.y))).rgb, vec3(0.3, 0.55, 0.15));
+        float hU = dot(texture2D(uDayMap, vec2(vUv.x, min(0.999, vUv.y + dv.y))).rgb, vec3(0.3, 0.55, 0.15));
+        vec3 upRef = abs(N.y) < 0.96 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 T = normalize(cross(upRef, N));
+        vec3 B = cross(N, T);
+        float reliefScale = (1.0 - oceanMask) * 1.15;
+        vec3 N_bumped = normalize(N + (T * (hL - hR) + B * (hD - hU)) * reliefScale);
 
         float ndotlRaw = dot(N, L);
         float ndotl = dot(N_bumped, L);
+        float ndotv = max(dot(N, V), 0.0);
         float eclipse = computeEclipseFactor(vWorldPos, L);
 
-        // Soft twilight wrap for realistic atmospheric scattering across the terminator
-        float dayDiffuse = smoothstep(-0.07, 0.16, ndotl) * max(0.0, ndotl * 0.92 + 0.08);
-        // Cloud shadow projected gently onto surface (shifted slightly away from sun)
-        vec2 shadowUv = vec2(fract(cloudUv.x - 0.0018), clamp(cloudUv.y + 0.0012, 0.0, 1.0));
-        float cloudShadow = 1.0 - texture2D(uCloudMap, shadowUv).r * 0.38 * smoothstep(0.0, 0.25, ndotlRaw);
+        // Smooth, wide atmospheric twilight wrap (avoids abrupt harsh line between day & night)
+        float dayEnvelope = smoothstep(-0.14, 0.26, ndotlRaw);
+        float directDiff = spow(max(0.0, ndotl * 0.88 + 0.12), 1.05) * dayEnvelope;
 
-        // Ocean sunglint (Fresnel + GGX-like specular lobe, masked by clouds)
-        vec3 H = normalize(L + V);
+        // Soft cloud shadow projected slightly anti-solar onto surface
+        vec2 shadowUv = vec2(cloudUv.x - 0.0016, clamp(cloudUv.y + 0.0010, 0.0, 1.0));
+        float cloudShadow = 1.0 - texture2D(uCloudMap, shadowUv).r * 0.34 * smoothstep(0.0, 0.30, ndotlRaw);
+
+        // Ocean Fresnel specular sunglint (NaN-safe even when L == -V!)
+        vec3 H = safeNorm(L + V, N);
         float ndoth = max(dot(N, H), 0.0);
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
-        float specLobe = pow(ndoth, 64.0) * 0.58 + pow(ndoth, 16.0) * 0.14;
-        vec3 oceanSpec = vec3(1.0, 0.93, 0.82) * specLobe * oceanMask * (1.0 - cloudCover * 0.85)
-          * smoothstep(-0.02, 0.18, ndotlRaw) * (0.45 + 0.55 * fresnel);
+        float fresnel = spow(1.0 - ndotv, 4.2);
+        float specSharp = spow(ndoth, 84.0) * 0.55;
+        float specBroad = spow(ndoth, 18.0) * 0.14;
+        vec3 oceanSpec = vec3(1.0, 0.92, 0.80) * (specSharp + specBroad) * oceanMask
+          * (1.0 - cloudCover * 0.86) * smoothstep(-0.04, 0.20, ndotlRaw) * (0.42 + 0.58 * fresnel);
 
-        // Warm golden-amber sunset/sunrise twilight band along terminator
-        float twilightBand = exp(-pow((ndotlRaw - 0.02) / 0.11, 2.0));
-        vec3 twilightTint = vec3(1.0, 0.42, 0.16) * twilightBand * 0.24 * (0.4 + 0.6 * (1.0 - oceanMask));
+        // Multi-band Rayleigh sunrise/sunset twilight scattering across the terminator (delicate, authentic!)
+        float goldenZone = exp(-pow((ndotlRaw - 0.015) / 0.088, 2.0));
+        float crimsonZone = exp(-pow((ndotlRaw + 0.045) / 0.078, 2.0));
+        vec3 twilightGlow =
+          vec3(1.0, 0.54, 0.22) * goldenZone * 0.16 +
+          vec3(0.68, 0.22, 0.20) * crimsonZone * 0.09;
 
-        // Daylight contribution with subtle limb atmospheric perspective
-        vec3 atmosHaze = vec3(0.24, 0.54, 0.95) * pow(1.0 - max(dot(N, V), 0.0), 3.0) * smoothstep(-0.1, 0.25, ndotlRaw) * 0.32;
-        vec3 litDay = (dayCol * dayDiffuse * cloudShadow * 1.18 + oceanSpec + twilightTint) * eclipse + atmosHaze * eclipse;
+        // Aerial perspective: Earth's blue atmosphere subtly wraps sunlit limb
+        float limbFactor = spow(1.0 - ndotv, 2.6);
+        vec3 dayAtmosInscatter = mix(vec3(0.20, 0.52, 0.96), vec3(0.95, 0.62, 0.34), goldenZone * 0.55)
+          * limbFactor * smoothstep(-0.18, 0.28, ndotlRaw) * 0.42;
 
-        // Night hemisphere: warm golden-amber incandescent city lights strictly synced to dark side
-        float nightMask = smoothstep(0.08, -0.18, ndotlRaw);
-        float cityMask = nightMask * (1.0 - cloudCover * 0.58);
-        // Enhance warm gold tone of urban centers while suppressing dark texture floor
-        vec3 cityGlow = pow(max(nightCol - vec3(0.03), vec3(0.0)), vec3(1.15)) * vec3(1.45, 1.12, 0.72) * 1.55;
-        // Very subtle starlight/moonlight ambient floor on night side so Earth silhouette retains depth
-        vec3 nightAmbient = dayCol * vec3(0.014, 0.020, 0.036) * nightMask;
+        vec3 litDay = (dayCol * directDiff * cloudShadow * 1.14 + oceanSpec + twilightGlow * (0.28 + 0.72 * (1.0 - oceanMask))) * eclipse
+          + dayAtmosInscatter * eclipse;
 
-        vec3 finalCol = litDay + cityGlow * cityMask + nightAmbient;
+        // Night hemisphere: preserve subtle moonlit/starlit 3D relief
+        float nightMask = smoothstep(0.10, -0.20, ndotlRaw);
+        float nightRelief = 0.65 + 0.35 * max(dot(N_bumped, safeNorm(V + vec3(0.2, 0.4, 0.1), N)), 0.0);
+        vec3 nightEarthshine = dayCol * vec3(0.036, 0.052, 0.088) * nightRelief * nightMask;
+        vec3 nightLimb = vec3(0.055, 0.11, 0.22) * spow(1.0 - ndotv, 3.2) * nightMask * 0.55;
+
+        // Nighttime incandescent city lights (NaN-safe spow3 prevents Bloom black-box bug!)
+        float cityMask = smoothstep(0.06, -0.16, ndotlRaw) * (1.0 - cloudCover * 0.60);
+        vec3 cityRaw = max(nightCol - vec3(0.028), vec3(0.0));
+        vec3 cityGlow = spow3(cityRaw, vec3(1.12)) * step(vec3(0.001), cityRaw) * vec3(1.52, 1.12, 0.66) * 1.65;
+
+        vec3 finalCol = clamp(litDay + nightEarthshine + nightLimb + cityGlow * cityMask, vec3(0.0), vec3(6.0));
         gl_FragColor = vec4(finalCol, 1.0);
+        ${LOGDEPTH_FRAG}
       }
     `,
   });
 }
 
 /**
- * Independent Earth Cloud Layer Shader with gentle zonal drift, soft terminator sunset tint,
- * and dark night side.
+ * Cinema-Grade Independent Earth Cloud Layer:
+ * - Seamless repeating UV drift with gentle zonal wind shear
+ * - Warm copper-amber sunrise/sunset cloud edges along the terminator
+ * - Sculptural cool moonlit clouds + subtle warm city-light underglow on the night side
  */
-export function createEarthCloudMaterial(cloudMap: THREE.Texture): THREE.ShaderMaterial {
+export function createEarthCloudMaterial(
+  cloudMap: THREE.Texture,
+  nightMap: THREE.Texture,
+): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     uniforms: {
       uCloudMap: { value: cloudMap },
+      uNightMap: { value: nightMap },
       uSunDir: { value: new THREE.Vector3(1, 0, 0) },
       uCloudOffset: { value: 0 },
       uTime: { value: 0 },
     },
     vertexShader: /* glsl */ `
+      ${LOGDEPTH_VERT_PARS}
       varying vec2 vUv;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
@@ -160,10 +193,13 @@ export function createEarthCloudMaterial(cloudMap: THREE.Texture): THREE.ShaderM
         vWorldPos = wp.xyz;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
         gl_Position = projectionMatrix * viewMatrix * wp;
+        ${LOGDEPTH_VERT}
       }
     `,
     fragmentShader: /* glsl */ `
+      ${LOGDEPTH_FRAG_PARS}
       uniform sampler2D uCloudMap;
+      uniform sampler2D uNightMap;
       uniform vec3 uSunDir;
       uniform float uCloudOffset;
       uniform float uTime;
@@ -176,39 +212,205 @@ export function createEarthCloudMaterial(cloudMap: THREE.Texture): THREE.ShaderM
         vec3 L = normalize(uSunDir);
         vec3 V = normalize(cameraPosition - vWorldPos);
 
-        // Independent zonal wind drift + subtle latitude-dependent shear wave
-        float shear = sin(vUv.y * 12.566 + uTime * 0.025) * 0.0022;
-        vec2 uv1 = vec2(fract(vUv.x + uCloudOffset + shear), vUv.y);
-        vec2 uv2 = vec2(fract(vUv.x + uCloudOffset * 1.18 - shear * 0.6), clamp(vUv.y + 0.0015 * cos(uTime * 0.02 + vUv.x * 18.0), 0.0, 1.0));
+        // Gentle latitude-dependent zonal shear without fract() mip discontinuities
+        float shear = sin(vUv.y * 12.566 + uTime * 0.022) * 0.0020;
+        vec2 uv1 = vec2(vUv.x + uCloudOffset + shear, vUv.y);
+        vec2 uv2 = vec2(vUv.x + uCloudOffset * 1.15 - shear * 0.55, clamp(vUv.y + 0.0012 * cos(uTime * 0.018 + vUv.x * 16.0), 0.001, 0.999));
         float c1 = texture2D(uCloudMap, uv1).r;
         float c2 = texture2D(uCloudMap, uv2).r;
-        float cloud = mix(c1, c2, 0.25);
+        float cloud = mix(c1, c2, 0.24);
 
-        float alpha = smoothstep(0.08, 0.85, cloud) * 0.86;
+        float alpha = smoothstep(0.08, 0.86, cloud) * 0.85;
         if (alpha < 0.01) discard;
 
         float ndotl = dot(N, L);
-        float lit = smoothstep(-0.10, 0.24, ndotl);
-        float twilight = exp(-pow((ndotl - 0.01) / 0.10, 2.0));
+        float ndotv = max(dot(N, V), 0.0);
+        float lit = smoothstep(-0.12, 0.26, ndotl);
+        float sunsetBand = exp(-pow((ndotl - 0.005) / 0.115, 2.0));
 
-        vec3 dayWhite = vec3(0.95, 0.97, 1.0) * (0.28 + 0.82 * max(0.0, ndotl));
-        vec3 sunsetGlow = vec3(1.0, 0.50, 0.24) * twilight * 0.55;
-        vec3 nightCloud = vec3(0.016, 0.022, 0.036);
+        // Sunlit crisp cloud tops + warm apricot-gold terminator glow
+        vec3 dayWhite = vec3(0.96, 0.97, 1.0) * (0.24 + 0.84 * max(0.0, ndotl));
+        vec3 dawnTint = vec3(1.0, 0.48, 0.20) * sunsetBand * 0.68;
 
-        vec3 col = mix(nightCloud, dayWhite, lit) + sunsetGlow;
-        // Subtle silver-lining forward scattering near limb
-        float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-        col += vec3(0.65, 0.80, 1.0) * rim * lit * 0.14;
+        // Subtle moonlit night clouds + faint warm city-light bounce beneath clouds over dense cities
+        float nightMask = smoothstep(0.08, -0.18, ndotl);
+        vec3 cityBounce = texture2D(uNightMap, vUv).rgb * vec3(0.55, 0.36, 0.16) * nightMask * 0.42;
+        vec3 nightCloud = vec3(0.042, 0.058, 0.095) + cityBounce;
 
-        gl_FragColor = vec4(col, alpha * mix(0.32, 1.0, lit + twilight * 0.5));
+        vec3 col = mix(nightCloud, dayWhite, lit) + dawnTint;
+
+        // Forward silver-lining scatter when viewing clouds near sunlit limb (NaN-safe!)
+        float rim = spow(1.0 - ndotv, 2.8);
+        float forward = spow(max(dot(-V, L), 0.0), 3.0);
+        col += mix(vec3(0.58, 0.78, 1.0), vec3(1.0, 0.74, 0.46), sunsetBand) * rim * (lit * 0.18 + forward * 0.35);
+
+        float outAlpha = alpha * mix(0.46, 1.0, lit + sunsetBand * 0.55);
+        gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(4.0)), clamp(outAlpha, 0.0, 0.94));
+        ${LOGDEPTH_FRAG}
       }
     `,
   });
 }
 
 /**
- * Physically inspired Rayleigh-Mie Atmospheric Scattering Halo (BackSide outer shell).
- * Reusable across Earth, Venus, Mars, Jupiter, Saturn, Uranus, and Neptune with tuned colors.
+ * J-Cosmos V1.1 Multi-Band Optical-Path Earth Atmosphere Shader:
+ * - Integrates optical depth through the spherical atmosphere shell along the view ray
+ * - Produces genuine ISS-photography spectral transitions:
+ *   deep indigo exosphere -> vivid cerulean day limb -> warm white-gold horizon -> rich amber-orange sunrise/sunset Mie scatter
+ * - Naturally ignites with a cobalt-to-amber dawn arc as the Sun approaches from behind Earth's dark limb!
+ */
+export function createEarthAtmosphereMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.BackSide,
+    uniforms: {
+      uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+      uEarthCenter: { value: new THREE.Vector3(0, 0, 0) },
+      uEarthRadius: { value: 1.75 },
+      uAtmosRadius: { value: 1.88 },
+    },
+    vertexShader: /* glsl */ `
+      ${LOGDEPTH_VERT_PARS}
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+        ${LOGDEPTH_VERT}
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      ${LOGDEPTH_FRAG_PARS}
+      uniform vec3 uSunDir;
+      uniform vec3 uEarthCenter;
+      uniform float uEarthRadius;
+      uniform float uAtmosRadius;
+
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+
+      // Analytical ray-sphere intersection returning (tNear, tFar)
+      vec2 raySphere(vec3 ro, vec3 rd, float r) {
+        float b = dot(ro, rd);
+        float c = dot(ro, ro) - r * r;
+        float h = b * b - c;
+        if (h < 0.0) return vec2(1e9, -1e9);
+        h = sqrt(h);
+        return vec2(-b - h, -b + h);
+      }
+
+      void main() {
+        vec3 rd = normalize(vWorldPos - cameraPosition);
+        vec3 ro = cameraPosition - uEarthCenter;
+        vec3 L = normalize(uSunDir);
+
+        vec2 hitAtmos = raySphere(ro, rd, uAtmosRadius);
+        if (hitAtmos.y <= 0.0) discard;
+
+        float tStart = max(0.0, hitAtmos.x);
+        float tEnd = hitAtmos.y;
+
+        // Clip ray against opaque Earth surface if intersecting the planet
+        vec2 hitPlanet = raySphere(ro, rd, uEarthRadius * 0.997);
+        bool hitsSurface = (hitPlanet.x > 0.0 && hitPlanet.x < tEnd);
+        if (hitsSurface) {
+          tEnd = hitPlanet.x;
+        }
+
+        float segLen = tEnd - tStart;
+        if (segLen <= 0.0) discard;
+
+        // 6-step optical-path integration through exponential atmosphere density
+        const int STEPS = 6;
+        float dt = segLen / float(STEPS);
+        float shellThickness = max(uAtmosRadius - uEarthRadius, 1e-4);
+
+        vec3 accumRayleigh = vec3(0.0);
+        vec3 accumMie = vec3(0.0);
+        float accumNight = 0.0;
+
+        float cosTheta = dot(rd, L);
+        // Henyey-Greenstein Mie forward scattering phase function (g = 0.76)
+        float g = 0.76;
+        float g2 = g * g;
+        float miePhase = (1.0 - g2) / max(0.04, spow(1.0 + g2 - 2.0 * g * cosTheta, 1.5)) * 0.14;
+        float rayleighPhase = 0.75 * (1.0 + cosTheta * cosTheta);
+
+        for (int i = 0; i < STEPS; i++) {
+          float t = tStart + (float(i) + 0.5) * dt;
+          vec3 p = ro + rd * t;
+          float r = length(p);
+          float hNorm = clamp((r - uEarthRadius) / shellThickness, 0.0, 1.0);
+
+          // Exponential atmospheric density falloff with altitude
+          float densityR = exp(-hNorm * 4.4);
+          float densityM = exp(-hNorm * 7.2);
+
+          vec3 pDir = p / max(r, 1e-5);
+          float sunElev = dot(pDir, L);
+
+          // Soft atmospheric sunset refraction allows sunlight to bend slightly past geometric terminator
+          float sunVis = smoothstep(-0.24, 0.30, sunElev);
+          float dawnBand = exp(-pow((sunElev + 0.02) / 0.22, 2.0));
+
+          // Multi-hue altitude & sun-elevation Rayleigh palette:
+          // outer high altitude = deep sapphire, mid = cerulean, lower sunlit limb = pale cyan-warm white
+          vec3 outerIndigo = vec3(0.08, 0.25, 0.78);
+          vec3 midCerulean = vec3(0.24, 0.62, 1.0);
+          vec3 lowerCyan = vec3(0.66, 0.86, 1.0);
+          vec3 rayCol = mix(lowerCyan, midCerulean, smoothstep(0.05, 0.42, hNorm));
+          rayCol = mix(rayCol, outerIndigo, smoothstep(0.38, 0.92, hNorm));
+
+          // Warm amber-orange-crimson extinction right along sunrise/sunset horizon
+          vec3 sunsetCol = mix(vec3(1.0, 0.52, 0.16), vec3(0.95, 0.26, 0.12), smoothstep(0.0, 0.55, hNorm));
+          vec3 localRay = mix(rayCol, sunsetCol, dawnBand * 0.72 * (1.0 - hNorm * 0.45));
+
+          accumRayleigh += localRay * densityR * (sunVis * 0.95 + dawnBand * 0.42) * dt;
+
+          // Warm golden-white Mie forward halo concentrated along low sunrise/backlit limb
+          vec3 mieTint = mix(vec3(1.0, 0.88, 0.70), vec3(1.0, 0.54, 0.22), dawnBand * 0.75);
+          accumMie += mieTint * densityM * (sunVis * 0.65 + dawnBand * 0.85) * dt;
+
+          // Ultra-subtle night airglow rim so dark limb feels enveloped in delicate atmosphere
+          accumNight += densityR * (1.0 - sunVis) * dt;
+        }
+
+        // Normalize path integral by planet radius so appearance is identical in Viewing & Astronomical scale!
+        float normScale = 1.0 / max(uEarthRadius * 0.52, 1e-5);
+        vec3 col =
+          accumRayleigh * rayleighPhase * normScale * 1.15 +
+          accumMie * miePhase * normScale * 1.45 +
+          vec3(0.04, 0.10, 0.22) * accumNight * normScale * 0.14;
+
+        // Softly attenuate interior over opaque planet surface so continents stay crisp while limb glows richly
+        if (hitsSurface) {
+          col *= 0.46;
+        }
+
+        // Smooth feathering to 0 right at the outer atmosphere boundary
+        vec3 N = normalize(vWorldNormal);
+        float outerFeather = smoothstep(0.0, 0.22, clamp(dot(-N, -rd), 0.0, 1.0));
+        col *= outerFeather;
+
+        // Gentle filmic shoulder to prevent neon clipping while preserving luminous sunrise glow
+        col = col / (vec3(1.0) + col * 0.32);
+
+        float alpha = clamp(max(col.r, max(col.g, col.b)), 0.0, 1.0);
+        if (alpha < 0.002) discard;
+
+        gl_FragColor = vec4(col, alpha);
+        ${LOGDEPTH_FRAG}
+      }
+    `,
+  });
+}
+
+/**
+ * Reusable Rayleigh-Mie Atmospheric Scattering Halo for Venus, Mars, Jupiter, Saturn, Uranus, Neptune.
  */
 export function createAtmosphereMaterial(options: {
   dayColor: THREE.ColorRepresentation;
@@ -229,6 +431,7 @@ export function createAtmosphereMaterial(options: {
       uPower: { value: options.power },
     },
     vertexShader: /* glsl */ `
+      ${LOGDEPTH_VERT_PARS}
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
       void main() {
@@ -236,9 +439,11 @@ export function createAtmosphereMaterial(options: {
         vWorldPos = wp.xyz;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
         gl_Position = projectionMatrix * viewMatrix * wp;
+        ${LOGDEPTH_VERT}
       }
     `,
     fragmentShader: /* glsl */ `
+      ${LOGDEPTH_FRAG_PARS}
       uniform vec3 uSunDir;
       uniform vec3 uDayColor;
       uniform vec3 uTwilightColor;
@@ -252,113 +457,147 @@ export function createAtmosphereMaterial(options: {
         vec3 L = normalize(uSunDir);
         vec3 V = normalize(cameraPosition - vWorldPos);
 
-        // BackSide sphere: dot(-N, V) peaks at the planet edge halo and fades cleanly to 0 at outer edge
         float edge = clamp(dot(-N, V), 0.0, 1.0);
-        float halo = pow(edge, uPower);
+        float halo = spow(edge, uPower);
 
         float ndotl = dot(N, L);
-        float sunWrap = smoothstep(-0.32, 0.35, ndotl);
+        float sunWrap = smoothstep(-0.30, 0.34, ndotl);
         float twilight = exp(-pow((ndotl + 0.04) / 0.22, 2.0));
-
-        // Forward Mie scattering boost when looking toward the Sun past the planet limb (backlit crescent!)
-        float forwardScatter = pow(max(dot(-V, L), 0.0), 4.0) * 0.55;
+        float forwardScatter = spow(max(dot(-V, L), 0.0), 4.0) * 0.50;
 
         vec3 col = mix(uDayColor, uTwilightColor, twilight * 0.62);
-        float alpha = halo * (sunWrap * 0.88 + twilight * 0.35 + forwardScatter * smoothstep(-0.35, 0.2, ndotl)) * uIntensity;
+        float alpha = halo * (sunWrap * 0.85 + twilight * 0.35 + forwardScatter * smoothstep(-0.34, 0.2, ndotl)) * uIntensity;
 
         gl_FragColor = vec4(col * alpha, clamp(alpha, 0.0, 1.0));
+        ${LOGDEPTH_FRAG}
       }
     `,
   });
 }
 
 /**
- * Builds multi-layered 3D volumetric vertical curtain ribbons along BOTH North and South
- * geomagnetic auroral ovals (~65°-73° geomagnetic latitude, tilted ~10.8° toward Canada/Siberia).
+ * Builds 16 organic, fragmented, multi-altitude 3D auroral curtain arcs (8 North + 8 South)
+ * distributed along realistic geomagnetic ovals with varied lengths, sinuous horseshoe folds,
+ * and variable vertical spire heights (1.012 R -> 1.095 R) — NEVER a rigid uniform ring!
  */
 export function createAuroraGeometry(earthRadius: number): THREE.BufferGeometry {
   const positions: number[] = [];
   const uvs: number[] = [];
   const normals: number[] = [];
+  const curtainMeta: number[] = []; // (phaseSeed, curtainLengthNorm)
   const indices: number[] = [];
 
-  // 3 nested irregular ovals per pole (North + South) for organic depth & curtain folding
-  const configs = [
-    // Northern Aurora Borealis (geomagnetic pole shifted ~10.5° toward 72°W Canada)
-    { hemi: 1, colat: 0.33, waveAmp: 0.032, waveFreq: 5, seed: 1.1, hMin: 1.012, hMax: 1.064 },
-    { hemi: 1, colat: 0.38, waveAmp: 0.042, waveFreq: 7, seed: 2.7, hMin: 1.013, hMax: 1.058 },
-    { hemi: 1, colat: 0.29, waveAmp: 0.025, waveFreq: 4, seed: 4.3, hMin: 1.014, hMax: 1.052 },
-    // Southern Aurora Australis
-    { hemi: -1, colat: 0.34, waveAmp: 0.035, waveFreq: 5, seed: 6.2, hMin: 1.012, hMax: 1.064 },
-    { hemi: -1, colat: 0.39, waveAmp: 0.044, waveFreq: 6, seed: 8.1, hMin: 1.013, hMax: 1.056 },
-    { hemi: -1, colat: 0.29, waveAmp: 0.028, waveFreq: 4, seed: 9.7, hMin: 1.014, hMax: 1.050 },
+  interface ArcDef {
+    hemi: number;
+    startPhi: number;
+    spanPhi: number;
+    colat: number;
+    foldAmp: number;
+    foldFreq: number;
+    hMin: number;
+    hMax: number;
+    seed: number;
+  }
+
+  // Asymmetric, broken, overlapping organic curtains per pole (inspired by real ISS photography)
+  const arcs: ArcDef[] = [
+    // Northern Aurora Borealis — 8 distinct drifting ribbons of varying lengths & heights
+    { hemi: 1, startPhi: 0.15, spanPhi: 2.35, colat: 0.34, foldAmp: 0.048, foldFreq: 3.2, hMin: 1.011, hMax: 1.112, seed: 1.13 },
+    { hemi: 1, startPhi: 1.85, spanPhi: 1.95, colat: 0.39, foldAmp: 0.056, foldFreq: 4.1, hMin: 1.012, hMax: 1.096, seed: 2.41 },
+    { hemi: 1, startPhi: 3.10, spanPhi: 2.55, colat: 0.31, foldAmp: 0.044, foldFreq: 3.6, hMin: 1.011, hMax: 1.118, seed: 3.77 },
+    { hemi: 1, startPhi: 4.75, spanPhi: 1.80, colat: 0.37, foldAmp: 0.052, foldFreq: 5.0, hMin: 1.013, hMax: 1.092, seed: 5.19 },
+    { hemi: 1, startPhi: 0.90, spanPhi: 1.35, colat: 0.27, foldAmp: 0.036, foldFreq: 4.5, hMin: 1.014, hMax: 1.084, seed: 6.83 },
+    { hemi: 1, startPhi: 2.65, spanPhi: 1.45, colat: 0.42, foldAmp: 0.040, foldFreq: 5.4, hMin: 1.012, hMax: 1.088, seed: 8.27 },
+    { hemi: 1, startPhi: 4.10, spanPhi: 1.25, colat: 0.29, foldAmp: 0.034, foldFreq: 6.2, hMin: 1.013, hMax: 1.104, seed: 9.61 },
+    { hemi: 1, startPhi: 5.55, spanPhi: 1.55, colat: 0.35, foldAmp: 0.046, foldFreq: 3.8, hMin: 1.011, hMax: 1.100, seed: 11.07 },
+    // Southern Aurora Australis — 8 distinct organic ribbons
+    { hemi: -1, startPhi: 0.35, spanPhi: 2.40, colat: 0.35, foldAmp: 0.050, foldFreq: 3.4, hMin: 1.011, hMax: 1.114, seed: 13.3 },
+    { hemi: -1, startPhi: 2.05, spanPhi: 1.90, colat: 0.40, foldAmp: 0.054, foldFreq: 4.3, hMin: 1.012, hMax: 1.095, seed: 14.9 },
+    { hemi: -1, startPhi: 3.40, spanPhi: 2.30, colat: 0.32, foldAmp: 0.046, foldFreq: 3.9, hMin: 1.011, hMax: 1.116, seed: 16.4 },
+    { hemi: -1, startPhi: 4.95, spanPhi: 1.75, colat: 0.38, foldAmp: 0.048, foldFreq: 4.8, hMin: 1.013, hMax: 1.090, seed: 18.1 },
+    { hemi: -1, startPhi: 1.15, spanPhi: 1.30, colat: 0.28, foldAmp: 0.035, foldFreq: 5.1, hMin: 1.014, hMax: 1.085, seed: 19.7 },
+    { hemi: -1, startPhi: 2.85, spanPhi: 1.50, colat: 0.42, foldAmp: 0.042, foldFreq: 5.5, hMin: 1.012, hMax: 1.089, seed: 21.2 },
+    { hemi: -1, startPhi: 4.30, spanPhi: 1.35, colat: 0.30, foldAmp: 0.038, foldFreq: 6.0, hMin: 1.013, hMax: 1.106, seed: 22.8 },
+    { hemi: -1, startPhi: 5.70, spanPhi: 1.60, colat: 0.36, foldAmp: 0.045, foldFreq: 4.0, hMin: 1.011, hMax: 1.098, seed: 24.5 },
   ];
 
-  // Geomagnetic dipole tilt (~10.5°)
-  const magTilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16, 0.4, 0.09));
-  const radialSegs = 128;
-  const heightSegs = 8;
+  // Geomagnetic dipole tilt (~10.8° toward Northern Canada / Greenland)
+  const magTilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.17, 0.45, 0.08));
+  const segsAlong = 76;
+  const segsHeight = 10;
   const tmpVec = new THREE.Vector3();
 
   let vertBase = 0;
-  for (let c = 0; c < configs.length; c++) {
-    const cfg = configs[c];
-    for (let i = 0; i <= radialSegs; i++) {
-      const u = i / radialSegs;
-      const phi = u * Math.PI * 2;
-      // Organic folding along the oval so curtains undulate like draped silk
+  for (let a = 0; a < arcs.length; a++) {
+    const arc = arcs[a];
+    for (let i = 0; i <= segsAlong; i++) {
+      const u = i / segsAlong; // 0..1 along this individual open curtain ribbon
+      const phi = arc.startPhi + u * arc.spanPhi;
+
+      // Sinuous multi-harmonic drapery folding (like silk curtains in solar wind)
       const fold =
-        Math.sin(phi * cfg.waveFreq + cfg.seed) * cfg.waveAmp +
-        Math.cos(phi * (cfg.waveFreq + 3) - cfg.seed * 1.7) * (cfg.waveAmp * 0.55) +
-        Math.sin(phi * 11 + cfg.seed * 0.5) * (cfg.waveAmp * 0.28);
-      const colat = cfg.colat + fold;
+        Math.sin(u * Math.PI * arc.foldFreq + arc.seed) * arc.foldAmp +
+        Math.cos(u * Math.PI * (arc.foldFreq * 1.9) - arc.seed * 1.4) * (arc.foldAmp * 0.52) +
+        Math.sin(u * Math.PI * 7.3 + arc.seed * 0.7) * (arc.foldAmp * 0.24);
+
+      const colat = Math.max(0.18, Math.min(0.54, arc.colat + fold));
       const sinC = Math.sin(colat);
-      const cosC = Math.cos(colat) * cfg.hemi;
+      const cosC = Math.cos(colat) * arc.hemi;
 
       const baseDir = new THREE.Vector3(
         sinC * Math.cos(phi),
         cosC,
         sinC * Math.sin(phi),
-      ).applyQuaternion(magTilt).normalize();
+      )
+        .applyQuaternion(magTilt)
+        .normalize();
 
-      for (let j = 0; j <= heightSegs; j++) {
-        const v = j / heightSegs; // 0 = bottom bright edge, 1 = upper wispy fringe
-        const r = earthRadius * (cfg.hMin + (cfg.hMax - cfg.hMin) * v);
+      // Local height modulation along the arc so tall spires rise organically above lower folds
+      const crestBoost =
+        0.72 +
+        0.28 * Math.sin(u * Math.PI * 3.0 + arc.seed) * Math.cos(u * Math.PI * 5.0 - arc.seed);
+
+      for (let j = 0; j <= segsHeight; j++) {
+        const v = j / segsHeight; // 0 = bright lower altitude edge, 1 = tall wispy crown
+        const localMax = arc.hMin + (arc.hMax - arc.hMin) * crestBoost;
+        const r = earthRadius * (arc.hMin + (localMax - arc.hMin) * v);
         tmpVec.copy(baseDir).multiplyScalar(r);
         positions.push(tmpVec.x, tmpVec.y, tmpVec.z);
         normals.push(baseDir.x, baseDir.y, baseDir.z);
-        // Pack curtain index into U offset so each layer animates independently
-        uvs.push(u + c * 1.37, v);
+        uvs.push(u, v);
+        curtainMeta.push(arc.seed, arc.spanPhi);
       }
     }
 
-    const row = heightSegs + 1;
-    for (let i = 0; i < radialSegs; i++) {
-      for (let j = 0; j < heightSegs; j++) {
-        const a = vertBase + i * row + j;
-        const b = vertBase + (i + 1) * row + j;
-        const d = vertBase + (i + 1) * row + (j + 1);
-        const e = vertBase + i * row + (j + 1);
-        indices.push(a, b, e, b, d, e);
+    const row = segsHeight + 1;
+    for (let i = 0; i < segsAlong; i++) {
+      for (let j = 0; j < segsHeight; j++) {
+        const p0 = vertBase + i * row + j;
+        const p1 = vertBase + (i + 1) * row + j;
+        const p2 = vertBase + (i + 1) * row + (j + 1);
+        const p3 = vertBase + i * row + (j + 1);
+        indices.push(p0, p1, p3, p1, p2, p3);
       }
     }
-    vertBase += (radialSegs + 1) * row;
+    vertBase += (segsAlong + 1) * row;
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('aMeta', new THREE.Float32BufferAttribute(curtainMeta, 2));
   geo.setIndex(indices);
   return geo;
 }
 
 /**
- * Dynamic Organic Aurora Borealis & Australis Curtain Shader:
- * - Multi-frequency undulating plasma waves, irregular patchy breaks, flowing vertical rays
- * - Physically inspired spectral emission: bright emerald-green (557.7nm) base fading into
- *   cyan-teal mid-curtain and subtle violet-magenta (630.0nm) upper wisps
- * - Naturally intensified on Earth's night side, softly suppressed in direct polar daylight.
+ * J-Cosmos V1.1 Living Polar Aurora Curtain Shader:
+ * - Organic 3D vertex billowing & rippling waves across Earth's curved magnetosphere
+ * - Domain-warped soft vertical plasma filaments (zero rigid picket-fence pillars!)
+ * - Authentic ISS color spectrum: natural jade-emerald core, intermittent pink-magenta lower edge,
+ *   ethereal cyan-teal mid-height, and wispy violet/warm-crimson upper fringe
+ * - Grazing view-angle column brightening for breathtaking depth from orbital perspectives
  */
 export function createAuroraMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -372,77 +611,117 @@ export function createAuroraMaterial(): THREE.ShaderMaterial {
       uIntensity: { value: 1.0 },
     },
     vertexShader: /* glsl */ `
+      ${LOGDEPTH_VERT_PARS}
+      attribute vec2 aMeta;
       uniform float uTime;
       varying vec2 vUv;
+      varying vec2 vMeta;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
+      varying vec3 vLocalDir;
+
       void main() {
         vUv = uv;
-        // Gentle real-time vertex sway of upper curtain tips
-        float angle = uv.x * 6.2831853;
-        float sway = sin(angle * 7.0 + uTime * 0.45) * 0.012 + cos(angle * 13.0 - uTime * 0.32) * 0.007;
-        vec3 displaced = position + normal * (sway * uv.y * length(position));
+        vMeta = aMeta;
+        float seed = aMeta.x;
+        float t = uTime * 0.24;
+
+        // Organic slow billowing & curtain fold propagation in tangent plane
+        vec3 radial = normalize(position);
+        vLocalDir = radial;
+        vec3 tangentA = normalize(cross(radial, abs(radial.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+        vec3 tangentB = cross(radial, tangentA);
+
+        float wave1 = sin(uv.x * 11.0 + t * 1.15 + seed) * 0.022;
+        float wave2 = cos(uv.x * 21.0 - t * 0.78 + seed * 1.7) * 0.011;
+        float lift = sin(uv.x * 7.5 + t * 0.55 + seed * 0.6) * 0.010;
+
+        float swayScale = (0.28 + 0.72 * uv.y) * length(position);
+        vec3 displaced = position
+          + tangentA * (wave1 * swayScale)
+          + tangentB * (wave2 * swayScale)
+          + radial * (lift * uv.y * length(position));
+
         vec4 wp = modelMatrix * vec4(displaced, 1.0);
         vWorldPos = wp.xyz;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
         gl_Position = projectionMatrix * viewMatrix * wp;
+        ${LOGDEPTH_VERT}
       }
     `,
     fragmentShader: /* glsl */ `
+      ${LOGDEPTH_FRAG_PARS}
+      ${SIMPLEX_3D_GLSL}
       uniform float uTime;
       uniform vec3 uSunDir;
       uniform float uIntensity;
+
       varying vec2 vUv;
+      varying vec2 vMeta;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
-
-      float hash(float n) { return fract(sin(n) * 43758.5453123); }
-      float noise1(float x) {
-        float i = floor(x);
-        float f = fract(x);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(hash(i), hash(i + 1.0), f);
-      }
+      varying vec3 vLocalDir;
 
       void main() {
         float u = vUv.x;
-        float v = vUv.y; // 0 = bottom atmospheric edge, 1 = top fading fringe
-        float t = uTime * 0.22;
+        float v = vUv.y; // 0 = bright lower ionospheric floor, 1 = wispy upper crown
+        float seed = vMeta.x;
+        float span = vMeta.y;
+        float t = uTime * 0.16;
 
-        // Irregular organic curtain breaks (never a continuous mechanical ring!)
-        float macroWave = noise1(u * 9.0 + t * 0.35) * 0.55 + noise1(u * 21.0 - t * 0.55) * 0.45;
-        float patchMask = smoothstep(0.32, 0.78, macroWave);
+        // Soft organic taper at both ends of each open arc (eliminates hard ribbon ends!)
+        float endFade = smoothstep(0.0, 0.16, u) * smoothstep(1.0, 0.84, u);
+        if (endFade < 0.005) discard;
 
-        // Flowing vertical magnetic-field-aligned rays
-        float rayWarp = sin(u * 31.4159 + t * 1.1) * 0.06;
-        float rays =
-          pow(0.5 + 0.5 * sin((u + rayWarp) * 145.0 + t * 2.4), 3.0) * 0.55 +
-          pow(0.5 + 0.5 * sin((u - rayWarp * 0.7) * 260.0 - t * 3.1), 4.0) * 0.45;
-        rays = 0.25 + 0.75 * rays;
+        // 3D domain-warped organic curtain modulation (living waves & irregular brightness swells)
+        vec3 pNoise = vLocalDir * 5.2 + vec3(t * 0.35, -t * 0.18, seed * 0.37);
+        float swell = fbm(pNoise) * 0.5 + 0.5;
+        float patchMask = smoothstep(0.24, 0.74, swell);
 
-        // Vertical luminous profile: sharp glowing base edge + long wispy vertical fade
-        float heightVar = 0.55 + 0.45 * noise1(u * 17.0 + t * 0.6);
-        float vScaled = v / max(0.35, heightVar);
-        float verticalProfile = smoothstep(0.0, 0.14, vScaled) * pow(max(0.0, 1.0 - vScaled), 2.15);
+        // Organic flowing vertical filaments (NaN-safe spow!)
+        float uScaled = u * span * 4.2;
+        float warp = snoise(vec3(uScaled * 0.85, v * 0.6, t * 0.65 + seed)) * 0.85;
+        float filamentA = snoise(vec3((uScaled + warp) * 3.4, v * 0.22 - t * 0.35, seed)) * 0.5 + 0.5;
+        float filamentB = snoise(vec3((uScaled - warp * 0.6) * 6.8, v * 0.35 - t * 0.52, seed + 4.3)) * 0.5 + 0.5;
+        float rays = spow(filamentA, 1.7) * 0.68 + spow(filamentB, 2.3) * 0.42;
+        rays = 0.28 + 0.92 * rays;
 
-        // Naturally brighter on the night/twilight side of the pole, very faint in bright daylight
+        // Variable spire heights along the curtain so upper tips feather unevenly like real silk drapes
+        float spireReach = 0.56 + 0.44 * smoothstep(0.18, 0.85, snoise(vec3(uScaled * 1.4, t * 0.28, seed + 9.1)) * 0.5 + 0.5);
+        float vNorm = v / max(0.32, spireReach);
+        float verticalProfile =
+          smoothstep(0.0, 0.10, vNorm) *
+          (exp(-vNorm * 2.25) * 0.90 + spow(max(0.0, 1.0 - vNorm), 2.6) * 0.48);
+        verticalProfile *= smoothstep(1.0, 0.78, vNorm);
+
+        // Brightest over night & deep twilight hemisphere; gently dissolves in bright polar daylight
         vec3 N = normalize(vWorldNormal);
         float ndotl = dot(N, normalize(uSunDir));
-        float nightBoost = mix(1.0, 0.18, smoothstep(-0.18, 0.28, ndotl));
+        float nightVis = mix(1.0, 0.14, smoothstep(-0.22, 0.24, ndotl));
 
-        // Spectral color shift with altitude: emerald green -> cyan-teal -> violet/crimson upper fringe
-        vec3 emerald = vec3(0.14, 0.96, 0.52);
-        vec3 cyanTeal = vec3(0.10, 0.78, 0.82);
-        vec3 violetTop = vec3(0.62, 0.18, 0.78);
-        vec3 col = mix(emerald, cyanTeal, smoothstep(0.18, 0.52, v));
-        col = mix(col, violetTop, smoothstep(0.45, 0.88, v));
+        // Optical column depth: curtains glow richer when viewed tangentially across Earth's curved limb
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float limbBoost = 0.78 + 0.66 * spow(1.0 - abs(dot(N, V)), 1.45);
 
-        // Breathing slow intensity modulation
-        float pulse = 0.72 + 0.28 * sin(t * 0.8 + u * 12.566);
-        float alpha = patchMask * rays * verticalProfile * nightBoost * pulse * uIntensity * 0.68;
-        if (alpha < 0.004) discard;
+        // Refined real-ISS spectral emission palette (natural jade-emerald -> teal -> violet/warm crimson)
+        vec3 lowerPink = vec3(0.78, 0.26, 0.50);
+        vec3 naturalGreen = vec3(0.20, 0.88, 0.52);
+        vec3 aquaTeal = vec3(0.16, 0.70, 0.78);
+        vec3 upperViolet = vec3(0.56, 0.26, 0.74);
+        vec3 upperCrimson = vec3(0.82, 0.24, 0.34);
 
-        gl_FragColor = vec4(col * alpha * 1.35, clamp(alpha, 0.0, 1.0));
+        float energyCrest = smoothstep(0.54, 0.84, swell);
+        vec3 col = mix(naturalGreen, aquaTeal, smoothstep(0.18, 0.50, vNorm));
+        vec3 topCol = mix(upperViolet, upperCrimson, energyCrest * 0.72);
+        col = mix(col, topCol, smoothstep(0.42, 0.84, vNorm));
+        col = mix(col, lowerPink, smoothstep(0.14, 0.0, vNorm) * energyCrest * 0.50);
+
+        float breathe = 0.80 + 0.20 * sin(t * 1.1 + seed + u * 5.0);
+        float alpha = endFade * patchMask * rays * verticalProfile * nightVis * limbBoost * breathe * uIntensity * 0.78;
+        if (alpha < 0.003) discard;
+
+        gl_FragColor = vec4(clamp(col * alpha * 1.48, vec3(0.0), vec3(4.0)), clamp(alpha, 0.0, 0.94));
+        ${LOGDEPTH_FRAG}
       }
     `,
   });

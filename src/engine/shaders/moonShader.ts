@@ -1,10 +1,18 @@
 import * as THREE from 'three';
+import {
+  LOGDEPTH_FRAG,
+  LOGDEPTH_FRAG_PARS,
+  LOGDEPTH_VERT,
+  LOGDEPTH_VERT_PARS,
+  OREN_NAYAR_GLSL,
+} from './shaderCommon';
 
 /**
- * Cinema-grade Lunar Surface Shader:
- * - Oren-Nayar dusty regolith scattering (powdery lunar backscatter instead of plastic Phong)
- * - Micro-relief crater normal perturbation derived from luminance gradients along the terminator
- * - Real-time Earth shadow projection (lunar eclipse umbra with subtle coppery-red Rayleigh tint)
+ * J-Cosmos V1.1 Cinema-Grade Lunar Surface Shader:
+ * - Full logarithmic depth buffer support
+ * - NaN-safe Qualitative Oren-Nayar powdery regolith scattering
+ * - Multi-tap Sobel UV relief derivation for deeply sculpted craters & sharp terminator shadows
+ * - Real-time Earth shadow projection (lunar eclipse umbra with coppery-red Rayleigh tint)
  */
 export function createMoonMaterial(moonMap: THREE.Texture): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -16,6 +24,7 @@ export function createMoonMaterial(moonMap: THREE.Texture): THREE.ShaderMaterial
       uSunAngularRadius: { value: 0.00465 },
     },
     vertexShader: /* glsl */ `
+      ${LOGDEPTH_VERT_PARS}
       varying vec2 vUv;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
@@ -25,9 +34,12 @@ export function createMoonMaterial(moonMap: THREE.Texture): THREE.ShaderMaterial
         vWorldPos = wp.xyz;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
         gl_Position = projectionMatrix * viewMatrix * wp;
+        ${LOGDEPTH_VERT}
       }
     `,
     fragmentShader: /* glsl */ `
+      ${LOGDEPTH_FRAG_PARS}
+      ${OREN_NAYAR_GLSL}
       uniform sampler2D uMap;
       uniform vec3 uSunDir;
       uniform vec3 uEarthPos;
@@ -38,44 +50,46 @@ export function createMoonMaterial(moonMap: THREE.Texture): THREE.ShaderMaterial
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
 
-      // Oren-Nayar diffuse BRDF for rough dusty regolith (sigma ~ 0.85 rad)
-      float orenNayar(vec3 N, vec3 L, vec3 V, float roughness) {
-        float ndotl = max(dot(N, L), 0.0);
-        float ndotv = max(dot(N, V), 0.0);
-        float s2 = roughness * roughness;
-        float A = 1.0 - 0.5 * (s2 / (s2 + 0.33));
-        float B = 0.45 * (s2 / (s2 + 0.09));
-        float thetaI = acos(clamp(ndotl, 0.0, 1.0));
-        float thetaR = acos(clamp(ndotv, 0.0, 1.0));
-        float alpha = max(thetaI, thetaR);
-        float beta = min(thetaI, thetaR);
-        vec3 Lp = normalize(L - N * ndotl + vec3(1e-5));
-        vec3 Vp = normalize(V - N * ndotv + vec3(1e-5));
-        float cosPhi = max(0.0, dot(Lp, Vp));
-        return ndotl * (A + B * cosPhi * sin(alpha) * tan(beta));
-      }
-
       void main() {
         vec3 N = normalize(vWorldNormal);
         vec3 L = normalize(uSunDir);
         vec3 V = normalize(cameraPosition - vWorldPos);
 
         vec3 albedo = texture2D(uMap, vUv).rgb;
-        float h = dot(albedo, vec3(0.33, 0.34, 0.33));
 
-        // Crisp crater terrain relief via local surface gradient
-        vec3 dpdx = dFdx(vWorldPos);
-        vec3 dpdy = dFdy(vWorldPos);
-        float dhdx = dFdx(h);
-        float dhdy = dFdy(h);
-        vec3 surfGrad = dhdx * cross(dpdy, N) + dhdy * cross(N, dpdx);
-        vec3 N_crater = normalize(N - surfGrad * 0.85);
+        // Multi-scale UV finite-difference relief for dramatic crater walls & mountain ridges
+        vec2 du1 = vec2(0.00045, 0.0);
+        vec2 dv1 = vec2(0.0, 0.00045);
+        vec2 du2 = vec2(0.0014, 0.0);
+        vec2 dv2 = vec2(0.0, 0.0014);
+
+        float hL1 = dot(texture2D(uMap, vUv - du1).rgb, vec3(0.33, 0.34, 0.33));
+        float hR1 = dot(texture2D(uMap, vUv + du1).rgb, vec3(0.33, 0.34, 0.33));
+        float hD1 = dot(texture2D(uMap, vec2(vUv.x, max(0.001, vUv.y - dv1.y))).rgb, vec3(0.33, 0.34, 0.33));
+        float hU1 = dot(texture2D(uMap, vec2(vUv.x, min(0.999, vUv.y + dv1.y))).rgb, vec3(0.33, 0.34, 0.33));
+
+        float hL2 = dot(texture2D(uMap, vUv - du2).rgb, vec3(0.33, 0.34, 0.33));
+        float hR2 = dot(texture2D(uMap, vUv + du2).rgb, vec3(0.33, 0.34, 0.33));
+        float hD2 = dot(texture2D(uMap, vec2(vUv.x, max(0.001, vUv.y - dv2.y))).rgb, vec3(0.33, 0.34, 0.33));
+        float hU2 = dot(texture2D(uMap, vec2(vUv.x, min(0.999, vUv.y + dv2.y))).rgb, vec3(0.33, 0.34, 0.33));
+
+        float gradX = (hL1 - hR1) * 2.6 + (hL2 - hR2) * 1.4;
+        float gradY = (hD1 - hU1) * 2.6 + (hD2 - hU2) * 1.4;
+
+        vec3 upRef = abs(N.y) < 0.96 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 T = normalize(cross(upRef, N));
+        vec3 B = cross(N, T);
+        vec3 N_crater = normalize(N + T * gradX + B * gradY);
 
         float ndotlBase = dot(N, L);
-        float diff = orenNayar(N_crater, L, V, 0.88);
-        // Shadow crispness along the lunar terminator
-        float terminatorMask = smoothstep(-0.025, 0.055, ndotlBase);
-        diff *= terminatorMask;
+        // Stronger grazing relief right along the lunar terminator!
+        float termBoost = 1.0 + 0.55 * exp(-pow((ndotlBase - 0.15) / 0.25, 2.0));
+        vec3 N_eff = normalize(mix(N, N_crater, clamp(termBoost * 0.72, 0.0, 1.0)));
+
+        float diff = orenNayarSafe(N_eff, L, V, 0.92);
+        // Crisp terminator self-shadowing
+        float selfShadow = smoothstep(-0.02, 0.07, ndotlBase) * smoothstep(-0.08, 0.14, dot(N_crater, L));
+        diff *= mix(0.22, 1.0, selfShadow);
 
         // Real-time Earth shadow calculation (lunar eclipse)
         vec3 eclipseTint = vec3(1.0);
@@ -87,17 +101,17 @@ export function createMoonMaterial(moonMap: THREE.Texture): THREE.ShaderMaterial
             float penumbra = uEarthRadius + proj * uSunAngularRadius * 1.6;
             float umbra = max(0.0, uEarthRadius - proj * uSunAngularRadius * 0.9);
             float litFactor = smoothstep(umbra, penumbra, dist);
-            // Subtle coppery-red atmospheric refraction inside Earth's umbra (Blood Moon)
-            vec3 bloodTint = vec3(0.18, 0.045, 0.02);
+            vec3 bloodTint = vec3(0.20, 0.048, 0.022);
             eclipseTint = mix(bloodTint, vec3(1.0), litFactor);
           }
         }
 
-        // Faint earthshine on the dark side so lunar silhouette has gentle presence
-        vec3 earthshine = albedo * vec3(0.015, 0.018, 0.024);
-        vec3 col = albedo * diff * 1.28 * eclipseTint + earthshine;
+        // Subtle cool-blue earthshine on the lunar night side so silhouette retains gentle presence
+        vec3 earthshine = albedo * vec3(0.020, 0.025, 0.036);
+        vec3 col = albedo * diff * 1.24 * eclipseTint + earthshine;
 
         gl_FragColor = vec4(col, 1.0);
+        ${LOGDEPTH_FRAG}
       }
     `,
   });

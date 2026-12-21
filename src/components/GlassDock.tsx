@@ -101,7 +101,7 @@ export const GlassDock: React.FC<GlassDockProps> = ({
     <div className={`dock-wrapper ui-chrome ${hidden ? 'ui-hidden' : ''}`}>
       {/* Collapsible Popovers */}
       {!hidden && openPopover === 'targets' && (
-        <div className="dock-popover glass-panel" style={{ minWidth: 380 }}>
+        <div className="dock-popover glass-panel">
           <div className="popover-title">
             <span>星體導覽</span>
             <button
@@ -141,7 +141,7 @@ export const GlassDock: React.FC<GlassDockProps> = ({
       )}
 
       {!hidden && openPopover === 'time' && (
-        <div className="dock-popover glass-panel" style={{ minWidth: 340 }}>
+        <div className="dock-popover glass-panel">
           <div className="popover-title">
             <span>天文時間引擎</span>
             <button

@@ -4,14 +4,14 @@ import type { ClockColorPreset, ClockSettings, TimeSnapshot } from '../types/cos
 interface ClockOverlayProps {
   settings: ClockSettings;
   timeSnapshot: TimeSnapshot;
-  backdropLuminance: number; // 0..1 estimated brightness of Sun/planets behind clock
+  backdropLuminance: number; // Low-pass smoothed 0..1 brightness behind timepiece
 }
 
 const COLOR_MAP: Record<ClockColorPreset, string> = {
-  champagne: '#E9D6B5',
+  champagne: '#EAD8B8',
   'warm-white': '#F6F2EA',
-  'silver-mist': '#D9E1EC',
-  'aurora-ice': '#BFEBE2',
+  'silver-mist': '#DDE4EE',
+  'aurora-ice': '#C4ECE3',
 };
 
 const WEEKDAYS_ZH = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
@@ -26,14 +26,35 @@ function formatLocalSimDateTime(epochMs: number): string {
   return `${y}/${m}/${day} ${hh}:${mm}`;
 }
 
+/**
+ * J-Cosmos V1.1 Luxury Art Timepiece Overlay:
+ * - Zero rectangular box or card backdrop — typography melts organically into deep space!
+ * - Sculptural thin serif HH:MM primary focal point; optional subtle seconds
+ * - Guaranteed single-line non-wrapping date + weekday on both Desktop & iPhone 16
+ * - Smooth, flicker-free localized multi-layer text-shadow contrast compensation
+ * - OLED anti-burn-in micro-drift
+ */
 export const ClockOverlay: React.FC<ClockOverlayProps> = ({
   settings,
   timeSnapshot,
   backdropLuminance,
 }) => {
-  // Subtle OLED anti-burn-in pixel shift updated smoothly every 45 seconds
   const [burnShift, setBurnShift] = useState({ x: 0, y: 0 });
   const [nowDate, setNowDate] = useState(() => new Date());
+  const [isMobilePortrait, setIsMobilePortrait] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 768 && window.innerHeight > window.innerWidth,
+  );
+
+  useEffect(() => {
+    const check = () =>
+      setIsMobilePortrait(window.innerWidth < 768 && window.innerHeight > window.innerWidth);
+    window.addEventListener('resize', check);
+    window.addEventListener('orientationchange', check);
+    return () => {
+      window.removeEventListener('resize', check);
+      window.removeEventListener('orientationchange', check);
+    };
+  }, []);
 
   useEffect(() => {
     if (!settings.enabled) return;
@@ -49,10 +70,9 @@ export const ClockOverlay: React.FC<ClockOverlayProps> = ({
     let step = 0;
     const shiftTimer = window.setInterval(() => {
       step += 1;
-      // Imperceptible slow Lissajous micro-drift within ±7px
       setBurnShift({
-        x: Math.round(Math.sin(step * 0.7) * 7),
-        y: Math.round(Math.cos(step * 0.5) * 6),
+        x: Math.round(Math.sin(step * 0.7) * 6),
+        y: Math.round(Math.cos(step * 0.5) * 5),
       });
     }, 45000);
     return () => window.clearInterval(shiftTimer);
@@ -75,17 +95,21 @@ export const ClockOverlay: React.FC<ClockOverlayProps> = ({
 
   const baseColor = COLOR_MAP[settings.colorPreset];
 
-  // Dynamic contrast adaptation when Sun or a bright planet drifts behind the timepiece
-  const lum = Math.max(0, Math.min(1, backdropLuminance));
-  const scrimAlpha = 0.08 + lum * 0.54;
-  const shadowStrength = 0.45 + lum * 0.50;
-  const effectiveOpacity = Math.min(1, settings.opacity + lum * 0.14);
+  // On narrow portrait phones, default top-right gracefully centers at top-center for balanced mobile composition
+  const effectivePos =
+    isMobilePortrait && settings.position === 'top-right' ? 'top-center' : settings.position;
 
-  // Compose base centering transform with anti-burn-in micro-shift
+  // Smooth localized typography shadow compensation — ZERO rectangular card background & ZERO abrupt color jumps!
+  const lum = Math.max(0, Math.min(1, backdropLuminance));
+  const softShadowA = (0.52 + lum * 0.36).toFixed(2);
+  const tightShadowA = (0.72 + lum * 0.24).toFixed(2);
+  const wideHaloA = (0.28 + lum * 0.44).toFixed(2);
+  const effectiveOpacity = Math.min(1, settings.opacity + lum * 0.08);
+
   let baseTransform = '';
-  if (settings.position === 'top-center') {
+  if (effectivePos === 'top-center') {
     baseTransform = `translate(calc(-50% + ${burnShift.x}px), ${burnShift.y}px)`;
-  } else if (settings.position === 'center') {
+  } else if (effectivePos === 'center') {
     baseTransform = `translate(calc(-50% + ${burnShift.x}px), calc(-56% + ${burnShift.y}px))`;
   } else {
     baseTransform = `translate(${burnShift.x}px, ${burnShift.y}px)`;
@@ -93,22 +117,20 @@ export const ClockOverlay: React.FC<ClockOverlayProps> = ({
 
   return (
     <div
-      className={`clock-overlay clock-pos-${settings.position} clock-size-${settings.size}`}
+      className={`clock-overlay clock-pos-${effectivePos} clock-size-${settings.size}`}
       style={{
         color: baseColor,
         opacity: effectiveOpacity,
         transform: baseTransform,
-        background:
-          lum > 0.06
-            ? `radial-gradient(ellipse at center, rgba(4, 7, 15, ${scrimAlpha.toFixed(2)}) 0%, rgba(4, 7, 15, ${(scrimAlpha * 0.42).toFixed(2)}) 58%, transparent 100%)`
-            : 'transparent',
-        textShadow: `0 2px 18px rgba(0, 0, 0, ${shadowStrength.toFixed(2)}), 0 1px 4px rgba(0, 0, 0, ${Math.min(0.95, shadowStrength + 0.22).toFixed(2)})`,
+        textShadow: `0 1px 4px rgba(2, 4, 12, ${tightShadowA}), 0 4px 18px rgba(2, 4, 12, ${softShadowA}), 0 0 38px rgba(2, 4, 12, ${wideHaloA})`,
       }}
       aria-label="即時星際時鐘"
     >
       <div className="clock-time">
-        {displayHour}:{minutes}
-        <span className="clock-seconds">{seconds}</span>
+        <span>{displayHour}</span>
+        <span className="clock-colon">:</span>
+        <span>{minutes}</span>
+        {settings.showSeconds && <span className="clock-seconds">{seconds}</span>}
         {!settings.format24h && <span className="clock-ampm">{isPm ? 'PM' : 'AM'}</span>}
       </div>
 
@@ -116,16 +138,15 @@ export const ClockOverlay: React.FC<ClockOverlayProps> = ({
         <span>
           {year} 年 {month} 月 {day} 日
         </span>
-        <span>·</span>
+        <span className="clock-date-sep">·</span>
         <span>{weekday}</span>
       </div>
 
-      {/* Clearly distinguish Real-Time Clock vs Simulated Universe Time when not synced to real time */}
       {!timeSnapshot.isRealTime && (
         <div className="clock-sim-badge">
           <span className="sim-dot" />
           <span>
-            模擬宇宙時間 {formatLocalSimDateTime(timeSnapshot.simEpochMs)}
+            模擬宇宙 {formatLocalSimDateTime(timeSnapshot.simEpochMs)}
             {timeSnapshot.isPaused
               ? '（已暫停）'
               : timeSnapshot.timeScale !== 1

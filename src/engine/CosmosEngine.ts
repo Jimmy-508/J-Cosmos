@@ -39,13 +39,7 @@ export interface EngineCallbacks {
 const QUALITY_ORDER: ResolvedQuality[] = ['low', 'medium', 'high', 'ultra'];
 
 /**
- * Core Real-Time 3D Engine Orchestrator for J-Cosmos V1.0.
- *
- * Designed for long-duration stability (screensaver-ready):
- * - Zero per-frame heap allocations in hot render paths
- * - Floating-Origin rendering for jitter-free astronomical distances
- * - Adaptive quality / post-processing & 30/60 FPS throttling
- * - Automatic background-tab render suspension + UTC real-time resync on wake
+ * Core Real-Time 3D Engine Orchestrator for J-Cosmos V1.1 — Cinematic Edition.
  */
 export class CosmosEngine {
   public readonly timeEngine = new TimeEngine();
@@ -72,15 +66,14 @@ export class CosmosEngine {
   private lastFramePerfMs = performance.now();
   private lastRenderPerfMs = 0;
 
-  // Rolling FPS & HUD throttle counters
   private fpsSamples: number[] = [];
   private currentFps = 60;
   private lastAutoAdjustMs = performance.now();
   private lastUiSyncMs = 0;
   private lastReportedFocus: BodyId | null = 'earth';
+  private smoothedClockLum = 0;
   private latestFrame: EphemerisFrame;
 
-  // Reusable raycaster & projection scratch vectors
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
   private readonly projVec = new THREE.Vector3();
@@ -94,6 +87,7 @@ export class CosmosEngine {
 
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
+    const aspect = width / height;
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -103,7 +97,7 @@ export class CosmosEngine {
     });
     this.renderer.setSize(width, height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.05;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -112,44 +106,61 @@ export class CosmosEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#020308');
+    this.scene.background = new THREE.Color('#020309');
 
-    this.camera = new THREE.PerspectiveCamera(44, width / height, 0.002, 2_200_000);
+    // Slightly wider vertical FOV on portrait mobile helps frame expansive horizons gracefully
+    const fov = aspect < 0.75 ? 48 : 44;
+    this.camera = new THREE.PerspectiveCamera(fov, aspect, 0.002, 2_200_000);
 
-    // Post-processing pipeline (cinema-grade subtle bloom for Sun, corona, aurora & night lights)
+    // Refined post-processing bloom: subtle threshold so Earth's atmosphere & Sun corona glow softly without bleed
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(width, height),
-      0.42, // strength — tasteful, never washes out planets
-      0.55, // radius
-      0.86, // threshold — only emissive highlights bloom
+      0.34,
+      0.52,
+      0.88,
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
 
-    // Assets & Solar System
     this.textures = new TextureManager(this.renderer);
     this.solarSystem = new SolarSystem(this.textures);
     this.scene.add(this.solarSystem.root);
     this.solarSystem.setOrbitsVisible(this.settings.showOrbits);
+    this.solarSystem.setMeteorsVisible(this.settings.showMeteors);
     this.solarSystem.setSelectedBodyHighlight('earth');
 
-    // Initial real-time astronomical state
     const initialSnap = this.timeEngine.getSnapshot();
     this.latestFrame = computeEphemerisFrame(
       new Date(initialSnap.simEpochMs),
       this.settings.scaleMode,
     );
 
-    // Camera controller
     this.cameraController = new CameraController(this.renderer.domElement, {
       onBodyClick: (cx, cy) => this.handleCanvasClick(cx, cy),
       onUserTakeover: () => this.handleUserActivity(),
     });
+    this.cameraController.setViewportAspect(aspect);
     this.cameraController.initializeAtEarth(this.latestFrame);
 
-    // Idle detector (default 10s -> seamless cinematic auto-roam)
+    // Optional QA scene query parameter for verifying exact sunrise occlusion & aurora angles
+    const sceneParam = new URLSearchParams(window.location.search).get('scene');
+    if (sceneParam === 'sunrise-occluded' || sceneParam === 'sunrise-partial' || sceneParam === 'sunrise-full') {
+      const stage = sceneParam.replace('sunrise-', '') as 'occluded' | 'partial' | 'full';
+      this.solarSystem.setOrbitsVisible(false);
+      this.cameraController.jumpToSunriseVerification(this.latestFrame, stage);
+    } else if (sceneParam === 'aurora') {
+      this.solarSystem.setOrbitsVisible(false);
+      this.cameraController.jumpToAuroraVerification(this.latestFrame);
+      this.callbacks.onIdleStateChange(true);
+    } else if (sceneParam === 'saturn-backlit' || sceneParam === 'sunrise-roam') {
+      const shotId = sceneParam === 'saturn-backlit' ? 'saturn-backlit-rings' : 'earth-orbital-sunrise';
+      this.cameraController.enterAutoRoam(shotId);
+      this.solarSystem.setOrbitsVisible(false);
+      this.callbacks.onIdleStateChange(true);
+    }
+
     this.idleDetector = new IdleDetector(
       {
         onIdle: () => {
@@ -171,23 +182,35 @@ export class CosmosEngine {
     this.audio.configure(this.settings.audio.enabled, this.settings.audio.volume);
 
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleResize);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
-    // Expose lightweight debug/inspection hook for automated QA & acceptance testing
+    // Expose verification & cinematic testing hooks
     (window as unknown as Record<string, unknown>).__JCOSMOS__ = {
       getTime: () => this.timeEngine.getSnapshot(),
+      getSunVisibility: () => this.solarSystem.lastSunVisibility,
       getStats: () => ({
         fps: this.currentFps,
         quality: this.resolvedQuality,
         mode: this.cameraController.getMode(),
         focus: this.cameraController.getFocusBody(),
         roamScene: this.cameraController.roamDirector.getActiveSceneInfo(),
+        sunVisibility: this.solarSystem.lastSunVisibility,
         memoryGeometries: this.renderer.info.memory.geometries,
         memoryTextures: this.renderer.info.memory.textures,
       }),
       flyTo: (id: BodyId) => this.flyToBody(id),
       flyToOverview: () => this.flyToOverview(),
-      triggerIdleRoam: () => this.idleDetector.triggerIdleNow(),
+      triggerIdleRoam: (shotId?: string) => {
+        this.cameraController.enterAutoRoam(shotId);
+        this.solarSystem.setOrbitsVisible(false);
+        this.callbacks.onIdleStateChange(true);
+      },
+      previewSunriseStage: (stage: 'occluded' | 'partial' | 'full') => {
+        this.idleDetector.notifyActivity();
+        this.solarSystem.setOrbitsVisible(false);
+        this.cameraController.jumpToSunriseVerification(this.latestFrame, stage);
+      },
       wakeFromRoam: () => this.idleDetector.notifyActivity(),
       setDate: (iso: string) => {
         this.timeEngine.setDate(new Date(iso));
@@ -214,8 +237,12 @@ export class CosmosEngine {
       this.solarSystem.rebuildOrbitLines(this.timeEngine.getSimDate(), next.scaleMode);
     }
 
-    if (prev.showOrbits !== next.showOrbits) {
+    if (prev.showOrbits !== next.showOrbits && !this.idleDetector.getIsIdle()) {
       this.solarSystem.setOrbitsVisible(next.showOrbits);
+    }
+
+    if (prev.showMeteors !== next.showMeteors) {
+      this.solarSystem.setMeteorsVisible(next.showMeteors);
     }
 
     if (prev.quality !== next.quality) {
@@ -300,19 +327,19 @@ export class CosmosEngine {
       this.useComposer = false;
     } else if (q === 'medium') {
       this.useComposer = true;
-      this.bloomPass.strength = 0.28;
+      this.bloomPass.strength = 0.24;
       this.bloomPass.radius = 0.42;
-      this.bloomPass.threshold = 0.9;
+      this.bloomPass.threshold = 0.90;
     } else if (q === 'high') {
       this.useComposer = true;
-      this.bloomPass.strength = 0.40;
-      this.bloomPass.radius = 0.54;
-      this.bloomPass.threshold = 0.86;
+      this.bloomPass.strength = 0.34;
+      this.bloomPass.radius = 0.52;
+      this.bloomPass.threshold = 0.88;
     } else {
       this.useComposer = true;
-      this.bloomPass.strength = 0.48;
-      this.bloomPass.radius = 0.62;
-      this.bloomPass.threshold = 0.82;
+      this.bloomPass.strength = 0.40;
+      this.bloomPass.radius = 0.58;
+      this.bloomPass.threshold = 0.85;
     }
 
     this.solarSystem.applyQuality(q, this.cameraController.getFocusBody());
@@ -322,8 +349,11 @@ export class CosmosEngine {
     if (this.disposed) return;
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
-    this.camera.aspect = w / h;
+    const aspect = w / h;
+    this.camera.fov = aspect < 0.75 ? 48 : 44;
+    this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
+    this.cameraController.setViewportAspect(aspect);
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
   };
@@ -331,7 +361,6 @@ export class CosmosEngine {
   private handleVisibilityChange = () => {
     this.isDocumentHidden = document.hidden;
     if (!this.isDocumentHidden) {
-      // Immediately resynchronize UTC real-time engine after tab wake / OS sleep!
       const snap = this.timeEngine.resyncAfterWake();
       this.callbacks.onTimeUpdate(snap);
       this.lastFramePerfMs = performance.now();
@@ -343,12 +372,8 @@ export class CosmosEngine {
       if (this.disposed) return;
       this.rafId = requestAnimationFrame(tick);
 
-      // Pause heavy GPU rendering while page is hidden in background
-      if (this.isDocumentHidden) {
-        return;
-      }
+      if (this.isDocumentHidden) return;
 
-      // Enforce FPS target (30 FPS or 60 FPS)
       const minIntervalMs = this.settings.fpsLimit === 30 ? 1000 / 30.5 : 0;
       if (minIntervalMs > 0 && nowPerf - this.lastRenderPerfMs < minIntervalMs) {
         return;
@@ -358,7 +383,6 @@ export class CosmosEngine {
       this.lastFramePerfMs = nowPerf;
       this.lastRenderPerfMs = nowPerf;
 
-      // Rolling FPS calculation
       const instFps = 1 / dt;
       this.fpsSamples.push(instFps);
       if (this.fpsSamples.length > 45) this.fpsSamples.shift();
@@ -366,7 +390,6 @@ export class CosmosEngine {
       for (let i = 0; i < this.fpsSamples.length; i++) fpsSum += this.fpsSamples[i];
       this.currentFps = Math.round(fpsSum / this.fpsSamples.length);
 
-      // Auto quality governor (evaluates every 3.5 seconds)
       if (this.settings.quality === 'auto' && nowPerf - this.lastAutoAdjustMs > 3500) {
         this.lastAutoAdjustMs = nowPerf;
         const idx = QUALITY_ORDER.indexOf(this.resolvedQuality);
@@ -379,46 +402,44 @@ export class CosmosEngine {
         }
       }
 
-      // 1. Advance unified universe time engine
       const timeSnap = this.timeEngine.tick();
       const simDate = new Date(timeSnap.simEpochMs);
-
-      // 2. Compute true astronomical ephemeris frame
       this.latestFrame = computeEphemerisFrame(simDate, this.settings.scaleMode);
 
-      // 3. Update camera controller & Floating Origin
       this.cameraController.update(dt, this.latestFrame, this.camera, this.settings.scaleMode);
       const originWorld = this.cameraController.getFloatingOrigin();
+      const focus = this.cameraController.getFocusBody();
 
-      // 4. Update 3D Solar System shaders, eclipses, shadows, and occlusion
       const elapsedSec = (nowPerf - this.startPerfMs) / 1000;
       this.solarSystem.update(
         this.latestFrame,
         originWorld,
         this.camera,
+        dt,
         elapsedSec,
         timeSnap.simEpochMs,
         this.settings.scaleMode,
+        focus,
       );
 
-      // 5. Render frame
+      // Low-pass filter clock backdrop luminance smoothly so clock readability NEVER flickers!
+      const rawLum = this.estimateClockBackdropLuminance(this.settings.clock.position);
+      this.smoothedClockLum += (rawLum - this.smoothedClockLum) * Math.min(1, dt * 1.8);
+
       if (this.useComposer) {
         this.composer.render();
       } else {
         this.renderer.render(this.scene, this.camera);
       }
 
-      // 6. Push projected 2D body labels cleanly when enabled & not hidden in roam
       if (this.settings.showLabels && !this.idleDetector.getIsIdle()) {
         this.emitProjectedLabels();
       }
 
-      // 7. Sync lightweight UI state at ~6 Hz so React never bottlenecks 60 FPS WebGL
       if (nowPerf - this.lastUiSyncMs >= 165) {
         this.lastUiSyncMs = nowPerf;
         this.callbacks.onTimeUpdate(timeSnap);
 
-        const focus = this.cameraController.getFocusBody();
         if (focus !== this.lastReportedFocus) {
           this.lastReportedFocus = focus;
           this.solarSystem.setSelectedBodyHighlight(focus);
@@ -436,7 +457,7 @@ export class CosmosEngine {
           resolvedQuality: this.resolvedQuality,
           cameraMode: this.cameraController.getMode(),
           activeRoamScene: this.cameraController.roamDirector.getActiveSceneInfo(),
-          clockBackdropLuminance: this.estimateClockBackdropLuminance(this.settings.clock.position),
+          clockBackdropLuminance: this.smoothedClockLum,
         });
       }
     };
@@ -454,7 +475,6 @@ export class CosmosEngine {
       const meta = BODIES[id];
       const node = this.solarSystem.nodes[id];
 
-      // Only show Galilean moon labels when close to Jupiter or inspecting a Galilean moon
       if (meta.parentId === 'jupiter') {
         const isJupiterContext =
           focus === 'jupiter' ||
@@ -466,7 +486,6 @@ export class CosmosEngine {
       }
 
       this.projVec.copy(node.root.position);
-      // Offset label gently above the sphere silhouette
       const camDist = this.camera.position.distanceTo(this.projVec);
       const r = this.latestFrame[id].worldRadius;
       this.projVec.y += r * 1.18;
@@ -492,20 +511,18 @@ export class CosmosEngine {
     this.callbacks.onLabelsUpdate(labels);
   }
 
-  /**
-   * Estimates bright celestial overlap behind the Clock overlay position in NDC space
-   * (zero GPU readback stalls!) so the Clock smoothly boosts contrast & soft backdrop scrim
-   * whenever the Sun or a bright nearby planet passes behind the time/date text.
-   */
   private estimateClockBackdropLuminance(pos: ClockPosition): number {
+    const isNarrow = this.container.clientWidth < 768;
+    const effectivePos: ClockPosition = isNarrow && pos === 'top-right' ? 'top-center' : pos;
+
     const anchorNdc: Record<ClockPosition, { x: number; y: number }> = {
-      'top-left': { x: -0.68, y: 0.68 },
-      'top-center': { x: 0.0, y: 0.72 },
-      'top-right': { x: 0.68, y: 0.68 },
+      'top-left': { x: -0.66, y: 0.72 },
+      'top-center': { x: 0.0, y: 0.76 },
+      'top-right': { x: 0.66, y: 0.72 },
       center: { x: 0.0, y: 0.06 },
-      'bottom-left': { x: -0.68, y: -0.62 },
+      'bottom-left': { x: -0.66, y: -0.62 },
     };
-    const anchor = anchorNdc[pos];
+    const anchor = anchorNdc[effectivePos];
     let maxLum = 0;
 
     for (const id of BODY_ORDER) {
@@ -517,13 +534,22 @@ export class CosmosEngine {
       if (this.projVec.z < -1 || this.projVec.z > 1) continue;
 
       const r = this.latestFrame[id].worldRadius;
-      const angularHalfSize = Math.min(1.2, (r / dist) / Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5)));
+      const angularHalfSize = Math.min(
+        1.2,
+        (r / dist) / Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5)),
+      );
       const dNdc = Math.hypot(this.projVec.x - anchor.x, this.projVec.y - anchor.y);
-      const influenceRadius = (id === 'sun' ? 0.58 : 0.34) + angularHalfSize * 1.15;
+      const influenceRadius = (id === 'sun' ? 0.56 : 0.34) + angularHalfSize * 1.1;
 
       if (dNdc < influenceRadius) {
         const proximity = 1 - dNdc / influenceRadius;
-        const brightness = id === 'sun' ? 1.0 : id === 'venus' || id === 'earth' || id === 'saturn' || id === 'jupiter' ? 0.78 : 0.55;
+        const sunVisScale = id === 'sun' ? this.solarSystem.lastSunVisibility : 1;
+        const brightness =
+          id === 'sun'
+            ? 1.0 * sunVisScale
+            : id === 'venus' || id === 'earth' || id === 'saturn' || id === 'jupiter'
+              ? 0.72
+              : 0.48;
         maxLum = Math.max(maxLum, proximity * brightness);
       }
     }
@@ -537,6 +563,7 @@ export class CosmosEngine {
       cancelAnimationFrame(this.rafId);
     }
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleResize);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.idleDetector.dispose();
     this.cameraController.dispose();

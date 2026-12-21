@@ -1,7 +1,7 @@
 :root {
-  --bg-cosmos: #020308;
+  --bg-cosmos: #020309;
   --glass-bg: rgba(8, 12, 22, 0.56);
-  --glass-bg-strong: rgba(10, 14, 26, 0.78);
+  --glass-bg-strong: rgba(10, 14, 26, 0.80);
   --glass-border: rgba(235, 220, 195, 0.14);
   --glass-border-hover: rgba(235, 220, 195, 0.30);
   --text-primary: rgba(247, 243, 236, 0.94);
@@ -11,6 +11,10 @@
   --accent-champagne-soft: rgba(232, 212, 176, 0.16);
   --font-serif: 'Cormorant Garamond', 'Noto Serif TC', Georgia, serif;
   --font-sans: 'Inter', 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
 }
 
 * {
@@ -19,6 +23,7 @@
   padding: 0;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 html,
@@ -26,6 +31,7 @@ body,
 #root {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
   background: var(--bg-cosmos);
   color: var(--text-primary);
@@ -37,6 +43,7 @@ body,
   position: relative;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   background: var(--bg-cosmos);
 }
@@ -53,8 +60,8 @@ body,
 
 /* Smooth fade transition for all chrome when entering/exiting idle auto-roam */
 .ui-chrome {
-  transition: opacity 0.9s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.95s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.95s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .ui-chrome.ui-hidden {
@@ -84,45 +91,44 @@ body,
     inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
-/* Luxury Timepiece Overlay */
+/* ======================== J-COSMOS V1.1 LUXURY ART TIMEPIECE ======================== */
+/* Zero rectangular card or visible box — pure sculptural serif typography in space */
 .clock-overlay {
   position: absolute;
   z-index: 20;
   pointer-events: none;
-  transition: transform 2.2s ease-in-out, opacity 0.6s ease;
-  padding: 18px 26px;
-  border-radius: 20px;
+  background: transparent;
+  padding: 0;
+  transition: transform 2.4s ease-in-out, opacity 0.8s ease;
 }
 
 .clock-pos-top-left {
-  top: 34px;
-  left: 42px;
+  top: calc(34px + var(--safe-top));
+  left: calc(40px + var(--safe-left));
   text-align: left;
 }
 
 .clock-pos-top-center {
-  top: 30px;
+  top: calc(30px + var(--safe-top));
   left: 50%;
-  transform: translateX(-50%);
   text-align: center;
 }
 
 .clock-pos-top-right {
-  top: 34px;
-  right: 42px;
+  top: calc(34px + var(--safe-top));
+  right: calc(40px + var(--safe-right));
   text-align: right;
 }
 
 .clock-pos-center {
   top: 50%;
   left: 50%;
-  transform: translate(-50%, -56%);
   text-align: center;
 }
 
 .clock-pos-bottom-left {
-  bottom: 92px;
-  left: 42px;
+  bottom: calc(92px + var(--safe-bottom));
+  left: calc(40px + var(--safe-left));
   text-align: left;
 }
 
@@ -130,40 +136,52 @@ body,
   font-family: var(--font-serif);
   font-weight: 300;
   letter-spacing: 0.06em;
-  line-height: 0.96;
+  line-height: 0.94;
   font-variant-numeric: lining-nums tabular-nums;
   white-space: nowrap;
 }
 
-.clock-size-sm .clock-time { font-size: clamp(2.4rem, 4.2vw, 3.6rem); }
-.clock-size-md .clock-time { font-size: clamp(3.4rem, 5.8vw, 5.2rem); }
-.clock-size-lg .clock-time { font-size: clamp(4.4rem, 7.4vw, 6.8rem); }
-.clock-size-xl .clock-time { font-size: clamp(5.4rem, 9.2vw, 8.6rem); }
+.clock-colon {
+  display: inline-block;
+  margin: 0 0.04em;
+  opacity: 0.82;
+  transform: translateY(-0.04em);
+}
+
+.clock-size-sm .clock-time { font-size: clamp(2.5rem, 4.2vw, 3.6rem); }
+.clock-size-md .clock-time { font-size: clamp(3.3rem, 5.8vw, 5.2rem); }
+.clock-size-lg .clock-time { font-size: clamp(4.2rem, 7.4vw, 6.8rem); }
+.clock-size-xl .clock-time { font-size: clamp(5.0rem, 9.2vw, 8.6rem); }
 
 .clock-ampm {
-  font-size: 0.32em;
+  font-size: 0.28em;
   letter-spacing: 0.18em;
-  margin-left: 0.32em;
-  opacity: 0.82;
+  margin-left: 0.34em;
+  opacity: 0.78;
   vertical-align: baseline;
 }
 
 .clock-seconds {
-  font-size: 0.36em;
+  font-size: 0.34em;
   letter-spacing: 0.1em;
-  margin-left: 0.22em;
-  opacity: 0.68;
+  margin-left: 0.24em;
+  opacity: 0.62;
 }
 
 .clock-date-row {
-  margin-top: 8px;
+  margin-top: 9px;
   font-family: var(--font-serif);
   font-weight: 300;
   letter-spacing: 0.16em;
   opacity: 0.84;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  white-space: nowrap; /* Strictly prevents awkward multi-line date wrapping! */
+}
+
+.clock-date-sep {
+  opacity: 0.55;
 }
 
 .clock-pos-top-center .clock-date-row,
@@ -177,23 +195,25 @@ body,
 
 .clock-size-sm .clock-date-row { font-size: 0.84rem; }
 .clock-size-md .clock-date-row { font-size: 0.98rem; }
-.clock-size-lg .clock-date-row { font-size: 1.12rem; }
-.clock-size-xl .clock-date-row { font-size: 1.24rem; }
+.clock-size-lg .clock-date-row { font-size: 1.10rem; }
+.clock-size-xl .clock-date-row { font-size: 1.22rem; }
 
 .clock-sim-badge {
   margin-top: 10px;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 12px;
+  gap: 7px;
+  padding: 4px 12px;
   border-radius: 999px;
-  background: rgba(12, 16, 28, 0.62);
-  border: 1px solid rgba(232, 212, 176, 0.28);
+  background: rgba(8, 12, 22, 0.52);
+  border: 1px solid rgba(232, 212, 176, 0.26);
   font-family: var(--font-sans);
   font-size: 11px;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   color: rgba(238, 224, 198, 0.92);
-  backdrop-filter: blur(12px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  white-space: nowrap;
 }
 
 .sim-dot {
@@ -202,13 +222,14 @@ body,
   border-radius: 50%;
   background: #f0b96e;
   box-shadow: 0 0 8px rgba(240, 185, 110, 0.8);
+  flex-shrink: 0;
 }
 
-/* Telemetry Pill (Top-Left or Top-Right avoiding Clock overlap) */
+/* ======================== DESKTOP TELEMETRY PILL ======================== */
 .telemetry-pill {
   position: absolute;
-  top: 24px;
-  left: 28px;
+  top: calc(24px + var(--safe-top));
+  left: calc(28px + var(--safe-left));
   z-index: 25;
   padding: 12px 16px;
   border-radius: 16px;
@@ -218,7 +239,7 @@ body,
 
 .telemetry-pill.shift-right {
   left: auto;
-  right: 28px;
+  right: calc(28px + var(--safe-right));
 }
 
 .telemetry-header {
@@ -230,7 +251,7 @@ body,
 
 .telemetry-name-zh {
   font-family: var(--font-serif);
-  font-size: 1.25rem;
+  font-size: 1.24rem;
   font-weight: 400;
   letter-spacing: 0.08em;
   color: var(--text-primary);
@@ -278,10 +299,59 @@ body,
   color: var(--text-primary);
 }
 
-/* Bottom Floating Glass Dock */
+/* ======================== MOBILE COLLAPSIBLE TELEMETRY CHIP ======================== */
+.telemetry-mobile-wrap {
+  position: absolute;
+  left: calc(14px + var(--safe-left));
+  bottom: calc(76px + var(--safe-bottom));
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: calc(100vw - 28px - var(--safe-left) - var(--safe-right));
+}
+
+.telemetry-mobile-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.telemetry-chip-name {
+  font-family: var(--font-serif);
+  font-size: 13.5px;
+  letter-spacing: 0.08em;
+  color: var(--accent-champagne);
+}
+
+.telemetry-chip-sep {
+  opacity: 0.4;
+}
+
+.telemetry-chip-meta {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.telemetry-mobile-card {
+  width: min(320px, calc(100vw - 28px - var(--safe-left) - var(--safe-right)));
+  padding: 12px 14px;
+  border-radius: 16px;
+  animation: popIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ======================== BOTTOM FLOATING GLASS DOCK ======================== */
 .dock-wrapper {
   position: absolute;
-  bottom: 22px;
+  bottom: calc(20px + var(--safe-bottom));
   left: 50%;
   transform: translateX(-50%);
   z-index: 30;
@@ -289,7 +359,8 @@ body,
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  max-width: calc(100vw - 24px);
+  width: max-content;
+  max-width: calc(100vw - 20px - var(--safe-left) - var(--safe-right));
 }
 
 .dock-bar {
@@ -298,6 +369,14 @@ body,
   gap: 4px;
   padding: 6px 8px;
   border-radius: 999px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.dock-bar::-webkit-scrollbar {
+  display: none;
 }
 
 .dock-divider {
@@ -305,6 +384,7 @@ body,
   height: 20px;
   background: rgba(255, 255, 255, 0.11);
   margin: 0 4px;
+  flex-shrink: 0;
 }
 
 .dock-btn {
@@ -324,6 +404,7 @@ body,
   cursor: pointer;
   transition: all 0.22s ease;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .dock-btn:hover {
@@ -347,11 +428,14 @@ body,
 .dock-popover {
   border-radius: 20px;
   padding: 16px;
-  min-width: 300px;
-  max-width: min(560px, calc(100vw - 28px));
-  max-height: min(68vh, 520px);
+  width: min(440px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
+  max-height: min(62dvh, 480px);
   overflow-y: auto;
   animation: popIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.settings-popover {
+  width: min(390px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
 }
 
 @keyframes popIn {
@@ -373,11 +457,12 @@ body,
   letter-spacing: 0.12em;
   color: var(--accent-champagne);
   margin-bottom: 12px;
+  gap: 8px;
 }
 
 .body-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(98px, 1fr));
   gap: 6px;
 }
 
@@ -420,7 +505,7 @@ body,
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   padding: 10px 12px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.04);
@@ -434,7 +519,7 @@ body,
 }
 
 .time-value-mono {
-  font-size: 13px;
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
   color: var(--text-primary);
   margin-top: 2px;
@@ -477,6 +562,7 @@ body,
 
 .cosmos-input {
   flex: 1;
+  min-width: 0;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 10px;
@@ -511,10 +597,11 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   margin-bottom: 8px;
   font-size: 12px;
   color: var(--text-secondary);
+  flex-wrap: wrap;
 }
 
 .settings-row:last-child {
@@ -527,10 +614,11 @@ body,
   border-radius: 10px;
   padding: 2px;
   gap: 2px;
+  flex-wrap: nowrap;
 }
 
 .segmented button {
-  padding: 5px 9px;
+  padding: 5px 8px;
   border: none;
   border-radius: 8px;
   background: transparent;
@@ -538,6 +626,7 @@ body,
   font-size: 11px;
   cursor: pointer;
   transition: all 0.18s ease;
+  white-space: nowrap;
 }
 
 .segmented button.active {
@@ -546,7 +635,7 @@ body,
 }
 
 .cosmos-range {
-  width: 130px;
+  width: 120px;
   accent-color: var(--accent-champagne);
   cursor: pointer;
 }
@@ -602,42 +691,129 @@ body,
 /* Understated Copyright Watermark */
 .watermark {
   position: absolute;
-  right: 20px;
-  bottom: 14px;
+  right: calc(18px + var(--safe-right));
+  bottom: calc(10px + var(--safe-bottom));
   z-index: 18;
   pointer-events: none;
   font-family: var(--font-serif);
-  font-size: 12px;
+  font-size: 11.5px;
   letter-spacing: 0.12em;
-  color: rgba(232, 224, 210, 0.44);
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7);
+  color: rgba(232, 224, 210, 0.40);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.78);
 }
 
-/* Custom scrollbar for popovers */
 .dock-popover::-webkit-scrollbar {
-  width: 5px;
+  width: 4px;
 }
 .dock-popover::-webkit-scrollbar-thumb {
   background: rgba(232, 212, 176, 0.22);
   border-radius: 999px;
 }
 
-/* Responsive adjustments for smaller viewports / tablets */
-@media (max-width: 760px) {
+/* ======================== MOBILE PORTRAIT (iPhone 16: 393x852 & Safari) ======================== */
+@media (max-width: 768px) {
+  .clock-pos-top-center {
+    top: calc(26px + var(--safe-top));
+    max-width: calc(100vw - 28px);
+  }
+  .clock-pos-top-left {
+    top: calc(22px + var(--safe-top));
+    left: calc(18px + var(--safe-left));
+  }
+  .clock-pos-top-right {
+    top: calc(22px + var(--safe-top));
+    right: calc(18px + var(--safe-right));
+  }
+
+  .clock-size-sm .clock-time { font-size: 2.5rem; }
+  .clock-size-md .clock-time { font-size: 3.6rem; }
+  .clock-size-lg .clock-time { font-size: 4.3rem; }
+  .clock-size-xl .clock-time { font-size: 4.9rem; }
+
+  .clock-size-sm .clock-date-row { font-size: 0.78rem; letter-spacing: 0.12em; }
+  .clock-size-md .clock-date-row { font-size: 0.88rem; letter-spacing: 0.13em; }
+  .clock-size-lg .clock-date-row { font-size: 0.94rem; letter-spacing: 0.13em; }
+  .clock-size-xl .clock-date-row { font-size: 1.00rem; letter-spacing: 0.12em; }
+
+  .dock-wrapper {
+    bottom: calc(16px + var(--safe-bottom));
+    max-width: calc(100vw - 16px - var(--safe-left) - var(--safe-right));
+  }
+
+  .dock-bar {
+    padding: 5px 6px;
+    gap: 2px;
+  }
+
+  .dock-btn {
+    height: 38px;
+    padding: 0 10px;
+    font-size: 11.5px;
+  }
+
   .dock-btn span.btn-label {
     display: none;
   }
-  .dock-btn {
-    padding: 0 10px;
+
+  .dock-btn-icon-only {
+    width: 38px;
   }
-  .telemetry-pill {
-    min-width: 180px;
-    padding: 10px 12px;
+
+  .dock-divider {
+    margin: 0 2px;
+    height: 18px;
   }
+
+  .dock-popover {
+    max-height: min(56dvh, 420px);
+    padding: 14px;
+  }
+
+  .watermark {
+    right: 50%;
+    transform: translateX(50%);
+    bottom: calc(3px + var(--safe-bottom));
+    font-size: 10px;
+    opacity: 0.72;
+  }
+}
+
+/* ======================== MOBILE LANDSCAPE (iPhone 16: 852x393) ======================== */
+@media (max-height: 480px) {
   .clock-pos-top-left,
-  .clock-pos-top-right {
-    left: 20px;
-    right: 20px;
-    top: 20px;
+  .clock-pos-top-right,
+  .clock-pos-top-center {
+    top: calc(14px + var(--safe-top));
+  }
+  .clock-size-sm .clock-time { font-size: 2.1rem; }
+  .clock-size-md .clock-time { font-size: 2.8rem; }
+  .clock-size-lg .clock-time { font-size: 3.3rem; }
+  .clock-size-xl .clock-time { font-size: 3.8rem; }
+
+  .clock-date-row {
+    margin-top: 4px;
+    font-size: 0.76rem !important;
+  }
+
+  .dock-wrapper {
+    bottom: calc(10px + var(--safe-bottom));
+  }
+
+  .dock-popover {
+    max-height: 62dvh;
+  }
+
+  .telemetry-mobile-wrap {
+    bottom: calc(62px + var(--safe-bottom));
+  }
+
+  .watermark {
+    left: calc(16px + var(--safe-left));
+    top: calc(12px + var(--safe-top));
+    right: auto;
+    bottom: auto;
+    transform: none;
+    font-size: 10.5px;
+    opacity: 0.62;
   }
 }

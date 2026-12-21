@@ -21,6 +21,7 @@ import {
   createAtmosphereMaterial,
   createAuroraGeometry,
   createAuroraMaterial,
+  createEarthAtmosphereMaterial,
   createEarthCloudMaterial,
   createEarthSurfaceMaterial,
 } from '../shaders/earthShader';
@@ -43,23 +44,50 @@ import {
   createSunFlareMaterial,
   createSunPhotosphereMaterial,
 } from '../shaders/sunShader';
+import { MeteorSystem } from './MeteorSystem';
 
 export interface CelestialNode {
   id: BodyId;
   root: THREE.Group;
   bodyMesh: THREE.Mesh;
-  hitMesh: THREE.Mesh; // Raycast target
+  hitMesh: THREE.Mesh;
   extras: THREE.Object3D[];
 }
 
 /**
+ * Computes exact analytical visible fraction [0..1] of a disk of angular radius r1 (Sun)
+ * when partially or fully eclipsed by an occluder disk of angular radius r2 at angular separation d.
+ */
+export function computeCircleVisibleFraction(r1: number, r2: number, d: number): number {
+  if (r1 <= 1e-9) return 1;
+  if (d >= r1 + r2) return 1; // No overlap
+  if (d + r1 <= r2) return 0; // Sun completely behind occluder!
+  if (d + r2 <= r1) {
+    // Small transit completely inside solar disk
+    return Math.max(0, 1 - (r2 * r2) / (r1 * r1));
+  }
+  const r1Sq = r1 * r1;
+  const r2Sq = r2 * r2;
+  const dSq = d * d;
+  const cosA = Math.max(-1, Math.min(1, (dSq + r1Sq - r2Sq) / (2 * d * r1)));
+  const cosB = Math.max(-1, Math.min(1, (dSq + r2Sq - r1Sq) / (2 * d * r2)));
+  const part1 = r1Sq * Math.acos(cosA);
+  const part2 = r2Sq * Math.acos(cosB);
+  const part3 = 0.5 * Math.sqrt(Math.max(0, (-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2)));
+  const overlapArea = part1 + part2 - part3;
+  const sunArea = Math.PI * r1Sq;
+  return Math.max(0, Math.min(1, 1 - overlapArea / sunArea));
+}
+
+/**
  * Manages the entire 3D Solar System hierarchy, shaders, rings, atmospheres, aurorae,
- * asteroid belt, starfield, Milky Way, and orbital lines with Floating-Origin precision.
+ * asteroid belt, starfield, Milky Way, meteors, and orbital lines with Floating-Origin precision.
  */
 export class SolarSystem {
   public readonly root = new THREE.Group();
   public readonly nodes = {} as Record<BodyId, CelestialNode>;
   public readonly hitMeshes: THREE.Mesh[] = [];
+  public readonly meteors = new MeteorSystem();
 
   private readonly orbitGroup = new THREE.Group();
   private readonly orbitLines = new Map<BodyId, THREE.Line>();
@@ -71,7 +99,6 @@ export class SolarSystem {
   private readonly sunLight: THREE.PointLight;
   private readonly ambientLight: THREE.AmbientLight;
 
-  // Special shader material refs for fast per-frame uniform updates (zero allocations)
   private sunPhotoMat!: THREE.ShaderMaterial;
   private sunCoronaMat!: THREE.ShaderMaterial;
   private sunFlareMat!: THREE.ShaderMaterial;
@@ -93,22 +120,22 @@ export class SolarSystem {
 
   private currentScaleMode: ScaleMode = 'viewing';
   private lastOrbitDateMs = 0;
+  public lastSunVisibility = 1.0;
 
-  // Reusable scratch vectors (zero per-frame GC churn)
   private readonly _vSun = new THREE.Vector3();
   private readonly _vCam = new THREE.Vector3();
   private readonly _vToSun = new THREE.Vector3();
   private readonly _vToOcc = new THREE.Vector3();
   private readonly _vPole = new THREE.Vector3();
+  private readonly _vSunToCam = new THREE.Vector3();
 
   constructor(private readonly textures: TextureManager) {
-    // Subtle light for the instanced asteroid belt (planets use custom shader lighting)
     this.sunLight = new THREE.PointLight('#fff0dc', 1.45, 0, 0);
     this.root.add(this.sunLight);
     this.ambientLight = new THREE.AmbientLight('#141a28', 0.22);
     this.root.add(this.ambientLight);
 
-    // 1. Deep space Milky Way & 3D parallax starfield
+    // 1. Layered Deep-Space Milky Way & Subtle Nebulae + 16,000 Parallax Stars
     const mwPlaceholder = this.textures.acquire('milky_way', (tex) => {
       if (this.milkyWayDome) {
         (this.milkyWayDome.material as THREE.ShaderMaterial).uniforms.uMap.value = tex;
@@ -117,15 +144,15 @@ export class SolarSystem {
     this.milkyWayDome = createMilkyWayDome(mwPlaceholder);
     this.root.add(this.milkyWayDome);
 
-    this.starfield = createParallaxStarfield(13000);
+    this.starfield = createParallaxStarfield(16000);
     this.root.add(this.starfield);
 
     // 2. Main Asteroid Belt
-    this.asteroidBelt = createAsteroidBelt(2400);
+    this.asteroidBelt = createAsteroidBelt(2200);
     this.asteroidBelt.updateScale('viewing', ASTRO_UNITS_PER_AU);
     this.root.add(this.asteroidBelt.mesh);
 
-    // 3. Build all 14 celestial bodies
+    // 3. All 14 celestial bodies
     this.buildSun();
     this.buildEarth();
     this.buildMoon();
@@ -134,7 +161,10 @@ export class SolarSystem {
     this.buildOtherPlanets();
     this.buildGalileanMoons();
 
-    // 4. Orbital path group
+    // 4. Low-frequency natural meteors
+    this.root.add(this.meteors.group);
+
+    // 5. Orbital path group
     this.root.add(this.orbitGroup);
     this.rebuildOrbitLines(new Date(), 'viewing');
   }
@@ -151,7 +181,6 @@ export class SolarSystem {
     bodyMesh.userData.bodyId = id;
     root.add(bodyMesh);
 
-    // Slightly enlarged invisible sphere for comfortable click/tap selection even at distance
     const hitGeo = new THREE.SphereGeometry(1.18, 16, 12);
     const hitMat = new THREE.MeshBasicMaterial({ visible: false });
     const hitMesh = new THREE.Mesh(hitGeo, hitMat);
@@ -174,20 +203,20 @@ export class SolarSystem {
     this.sunPhotoMat = createSunPhotosphereMaterial(sunTex);
     const node = this.createNode('sun', geo, this.sunPhotoMat);
 
-    // Volumetric corona outer shell
-    const coronaGeo = new THREE.SphereGeometry(1.42, 48, 36);
+    const coronaGeo = new THREE.SphereGeometry(1.44, 48, 36);
     this.sunCoronaMat = createSunCoronaMaterial();
     const coronaMesh = new THREE.Mesh(coronaGeo, this.sunCoronaMat);
     node.root.add(coronaMesh);
     node.extras.push(coronaMesh);
 
-    // Billboard solar lens flare & radial glow (always faces camera, scales gracefully with occlusion)
+    // Depth-tested solar glare billboard (positioned just outside Sun's front hemisphere toward camera,
+    // NEVER in front of Earth or any planet -> 100% immune to light piercing!)
     const flareGeo = new THREE.PlaneGeometry(1, 1);
     this.sunFlareMat = createSunFlareMaterial();
     this.sunFlareMesh = new THREE.Mesh(flareGeo, this.sunFlareMat);
-    this.sunFlareMesh.renderOrder = 50;
+    this.sunFlareMesh.renderOrder = 22;
     this.sunFlareMesh.frustumCulled = false;
-    node.root.add(this.sunFlareMesh);
+    this.root.add(this.sunFlareMesh);
     node.extras.push(this.sunFlareMesh);
   }
 
@@ -198,6 +227,7 @@ export class SolarSystem {
     });
     const nightTex = this.textures.acquire('earth_night', (t) => {
       if (this.earthSurfaceMat) this.earthSurfaceMat.uniforms.uNightMap.value = t;
+      if (this.earthCloudMat) this.earthCloudMat.uniforms.uNightMap.value = t;
     });
     const cloudTex = this.textures.acquire('earth_clouds', (t) => {
       if (this.earthSurfaceMat) this.earthSurfaceMat.uniforms.uCloudMap.value = t;
@@ -207,31 +237,27 @@ export class SolarSystem {
     this.earthSurfaceMat = createEarthSurfaceMaterial(dayTex, nightTex, cloudTex);
     const node = this.createNode('earth', geo, this.earthSurfaceMat);
 
-    // Independent cloud shell (parented to bodyMesh so clouds share Earth's tilt & rotation + add independent drift)
-    const cloudGeo = new THREE.SphereGeometry(1.009, 80, 56);
-    this.earthCloudMat = createEarthCloudMaterial(cloudTex);
+    // Independent drifting cloud layer
+    const cloudGeo = new THREE.SphereGeometry(1.0085, 84, 58);
+    this.earthCloudMat = createEarthCloudMaterial(cloudTex, nightTex);
     const cloudMesh = new THREE.Mesh(cloudGeo, this.earthCloudMat);
     node.bodyMesh.add(cloudMesh);
     node.extras.push(cloudMesh);
 
-    // Rayleigh-Mie blue atmosphere halo
-    const atmosGeo = new THREE.SphereGeometry(1.052, 64, 48);
-    this.earthAtmosMat = createAtmosphereMaterial({
-      dayColor: '#4fa3ff',
-      twilightColor: '#ff7e42',
-      intensity: 1.22,
-      power: 3.1,
-    });
+    // V1.1 Multi-band optical-path Rayleigh + Mie Earth Atmosphere Shell (outer radius 1.072 R)
+    const atmosGeo = new THREE.SphereGeometry(1.072, 72, 54);
+    this.earthAtmosMat = createEarthAtmosphereMaterial();
     const atmosMesh = new THREE.Mesh(atmosGeo, this.earthAtmosMat);
+    atmosMesh.renderOrder = 12;
     node.root.add(atmosMesh);
     node.extras.push(atmosMesh);
     this.atmosMats.set('earth', this.earthAtmosMat);
 
-    // Organic multi-curtain North & South Polar Aurora Borealis / Australis (anchored to Earth's geomagnetic poles)
+    // V1.1 Living 16-curtain organic North & South Polar Aurora
     const auroraGeo = createAuroraGeometry(1.0);
     this.earthAuroraMat = createAuroraMaterial();
     this.earthAuroraMesh = new THREE.Mesh(auroraGeo, this.earthAuroraMat);
-    this.earthAuroraMesh.renderOrder = 10;
+    this.earthAuroraMesh.renderOrder = 11;
     node.bodyMesh.add(this.earthAuroraMesh);
     node.extras.push(this.earthAuroraMesh);
   }
@@ -252,14 +278,13 @@ export class SolarSystem {
     });
     this.jupiterMat = createJupiterMaterial(jupTex);
     const node = this.createNode('jupiter', geo, this.jupiterMat);
-    // Subtle oblateness of rapidly spinning Jupiter (polar radius ~0.935 equatorial)
     node.bodyMesh.scale.set(1, 0.945, 1);
 
     const atmosGeo = new THREE.SphereGeometry(1.032, 48, 36);
     const atmosMat = createAtmosphereMaterial({
       dayColor: '#dfbe94',
       twilightColor: '#c98856',
-      intensity: 0.42,
+      intensity: 0.40,
       power: 4.0,
     });
     const atmosMesh = new THREE.Mesh(atmosGeo, atmosMat);
@@ -286,18 +311,16 @@ export class SolarSystem {
       SATURN_RING_OUTER_MULT,
     );
     const node = this.createNode('saturn', geo, this.saturnSurfaceMat);
-    // Saturn oblateness (~0.902 polar ratio)
     node.bodyMesh.scale.set(1, 0.91, 1);
 
-    // Multi-layered Saturn Ring mesh parented to Saturn's equatorial plane (rotates with axial tilt)
     const ringGeo = createPlanetaryRingGeometry(
       SATURN_RING_INNER_MULT,
       SATURN_RING_OUTER_MULT,
-      200,
+      220,
     );
     this.saturnRingMat = createSaturnRingMaterial(ringTex, 1.0);
     const ringMesh = new THREE.Mesh(ringGeo, this.saturnRingMat);
-    ringMesh.renderOrder = 6;
+    ringMesh.renderOrder = 8;
     node.bodyMesh.add(ringMesh);
     node.extras.push(ringMesh);
 
@@ -316,50 +339,53 @@ export class SolarSystem {
   }
 
   private buildOtherPlanets(): void {
-    // Mercury — crisp cratered airless regolith
+    // Mercury
     {
       const geo = new THREE.SphereGeometry(1, 64, 48);
       const tex = this.textures.acquire('mercury', (t) => {
-        this.planetMats.get('mercury')!.uniforms.uMap.value = t;
+        const m = this.planetMats.get('mercury');
+        if (m) m.uniforms.uMap.value = t;
       });
       const mat = createTailoredPlanetMaterial({
         map: tex,
         roughness: 0.92,
-        bumpStrength: 0.72,
+        bumpStrength: 0.85,
         limbColor: '#c2bbb2',
-        limbIntensity: 0.04,
+        limbIntensity: 0.03,
         limbPower: 5.0,
       });
       this.planetMats.set('mercury', mat);
       this.createNode('mercury', geo, mat);
     }
 
-    // Venus — thick super-rotating sulfurous golden-ivory cloud deck + dense warm limb scatter
+    // Venus — silky sulfurous super-rotating atmosphere (zero black dots!)
     {
       const geo = new THREE.SphereGeometry(1, 64, 48);
       const atmTex = this.textures.acquire('venus_atmosphere', (t) => {
-        this.planetMats.get('venus')!.uniforms.uMap.value = t;
+        const m = this.planetMats.get('venus');
+        if (m) m.uniforms.uMap.value = t;
       });
       const surfTex = this.textures.acquire('venus_surface', (t) => {
-        this.planetMats.get('venus')!.uniforms.uSecondaryMap.value = t;
+        const m = this.planetMats.get('venus');
+        if (m) m.uniforms.uSecondaryMap.value = t;
       });
       const mat = createTailoredPlanetMaterial({
         map: atmTex,
         secondaryMap: surfTex,
-        secondaryMix: 0.14,
-        roughness: 0.52,
-        bumpStrength: 0.04,
+        secondaryMix: 0.10,
+        roughness: 0.50,
+        bumpStrength: 0.0,
         limbColor: '#ffdfa0',
         limbIntensity: 0.56,
         limbPower: 2.8,
         twilightColor: '#f59f45',
         twilightIntensity: 0.24,
-        cloudDriftSpeed: 0.0022,
+        cloudDriftSpeed: 0.0020,
       });
       this.planetMats.set('venus', mat);
       const node = this.createNode('venus', geo, mat);
 
-      const atmosGeo = new THREE.SphereGeometry(1.048, 48, 36);
+      const atmosGeo = new THREE.SphereGeometry(1.050, 48, 36);
       const atmosMat = createAtmosphereMaterial({
         dayColor: '#f7d894',
         twilightColor: '#e88b3a',
@@ -372,30 +398,31 @@ export class SolarSystem {
       this.atmosMats.set('venus', atmosMat);
     }
 
-    // Mars — iron-oxide dusty terrain + micro-relief + thin dusty salmon/blue twilight atmosphere
+    // Mars
     {
       const geo = new THREE.SphereGeometry(1, 72, 54);
       const tex = this.textures.acquire('mars', (t) => {
-        this.planetMats.get('mars')!.uniforms.uMap.value = t;
+        const m = this.planetMats.get('mars');
+        if (m) m.uniforms.uMap.value = t;
       });
       const mat = createTailoredPlanetMaterial({
         map: tex,
-        roughness: 0.86,
-        bumpStrength: 0.58,
+        roughness: 0.88,
+        bumpStrength: 0.72,
         limbColor: '#e69b75',
-        limbIntensity: 0.34,
+        limbIntensity: 0.36,
         limbPower: 3.3,
-        twilightColor: '#7ca7d9', // Authentic Martian blue-tinted sunset scattering!
-        twilightIntensity: 0.16,
+        twilightColor: '#7ca7d9',
+        twilightIntensity: 0.18,
       });
       this.planetMats.set('mars', mat);
       const node = this.createNode('mars', geo, mat);
 
-      const atmosGeo = new THREE.SphereGeometry(1.036, 48, 36);
+      const atmosGeo = new THREE.SphereGeometry(1.038, 48, 36);
       const atmosMat = createAtmosphereMaterial({
         dayColor: '#df8c64',
         twilightColor: '#7fa8d8',
-        intensity: 0.52,
+        intensity: 0.54,
         power: 3.6,
       });
       const atmosMesh = new THREE.Mesh(atmosGeo, atmosMat);
@@ -404,18 +431,19 @@ export class SolarSystem {
       this.atmosMats.set('mars', atmosMat);
     }
 
-    // Uranus — serene cyan-aquamarine methane ice giant + faint vertical rings
+    // Uranus
     {
       const geo = new THREE.SphereGeometry(1, 64, 48);
       const tex = this.textures.acquire('uranus', (t) => {
-        this.planetMats.get('uranus')!.uniforms.uMap.value = t;
+        const m = this.planetMats.get('uranus');
+        if (m) m.uniforms.uMap.value = t;
       });
       const mat = createTailoredPlanetMaterial({
         map: tex,
         roughness: 0.45,
         bumpStrength: 0.0,
         limbColor: '#a0edf7',
-        limbIntensity: 0.52,
+        limbIntensity: 0.54,
         limbPower: 2.9,
         twilightColor: '#69c2d9',
         twilightIntensity: 0.12,
@@ -436,11 +464,11 @@ export class SolarSystem {
       node.bodyMesh.add(ringMesh);
       node.extras.push(ringMesh);
 
-      const atmosGeo = new THREE.SphereGeometry(1.042, 48, 36);
+      const atmosGeo = new THREE.SphereGeometry(1.044, 48, 36);
       const atmosMat = createAtmosphereMaterial({
         dayColor: '#8ee6f2',
         twilightColor: '#4c9ec4',
-        intensity: 0.62,
+        intensity: 0.64,
         power: 3.4,
       });
       const atmosMesh = new THREE.Mesh(atmosGeo, atmosMat);
@@ -449,18 +477,19 @@ export class SolarSystem {
       this.atmosMats.set('uranus', atmosMat);
     }
 
-    // Neptune — rich deep cobalt-azure ice giant with subtle atmospheric streaks
+    // Neptune
     {
       const geo = new THREE.SphereGeometry(1, 64, 48);
       const tex = this.textures.acquire('neptune', (t) => {
-        this.planetMats.get('neptune')!.uniforms.uMap.value = t;
+        const m = this.planetMats.get('neptune');
+        if (m) m.uniforms.uMap.value = t;
       });
       const mat = createTailoredPlanetMaterial({
         map: tex,
         roughness: 0.44,
-        bumpStrength: 0.02,
+        bumpStrength: 0.0,
         limbColor: '#5c9dff',
-        limbIntensity: 0.68,
+        limbIntensity: 0.70,
         limbPower: 2.8,
         twilightColor: '#365bd6',
         twilightIntensity: 0.18,
@@ -469,11 +498,11 @@ export class SolarSystem {
       this.planetMats.set('neptune', mat);
       const node = this.createNode('neptune', geo, mat);
 
-      const atmosGeo = new THREE.SphereGeometry(1.045, 48, 36);
+      const atmosGeo = new THREE.SphereGeometry(1.046, 48, 36);
       const atmosMat = createAtmosphereMaterial({
         dayColor: '#4e8dff',
         twilightColor: '#2a4ab8',
-        intensity: 0.78,
+        intensity: 0.80,
         power: 3.2,
       });
       const atmosMesh = new THREE.Mesh(atmosGeo, atmosMat);
@@ -485,10 +514,10 @@ export class SolarSystem {
 
   private buildGalileanMoons(): void {
     const configs: Record<'io' | 'europa' | 'ganymede' | 'callisto', { rough: number; bump: number }> = {
-      io: { rough: 0.78, bump: 0.45 },
-      europa: { rough: 0.56, bump: 0.35 },
-      ganymede: { rough: 0.84, bump: 0.52 },
-      callisto: { rough: 0.90, bump: 0.64 },
+      io: { rough: 0.78, bump: 0.55 },
+      europa: { rough: 0.54, bump: 0.42 },
+      ganymede: { rough: 0.84, bump: 0.62 },
+      callisto: { rough: 0.90, bump: 0.74 },
     };
 
     for (const id of GALILEAN_MOON_IDS) {
@@ -503,7 +532,7 @@ export class SolarSystem {
         roughness: configs[mKey].rough,
         bumpStrength: configs[mKey].bump,
         limbColor: '#ffffff',
-        limbIntensity: 0.04,
+        limbIntensity: 0.03,
         limbPower: 4.5,
       });
       this.planetMats.set(id, mat);
@@ -511,14 +540,10 @@ export class SolarSystem {
     }
   }
 
-  /**
-   * Rebuilds orbital path geometries from real ephemeris sampling across each body's orbital period.
-   */
   public rebuildOrbitLines(date: Date, scaleMode: ScaleMode): void {
     this.currentScaleMode = scaleMode;
     this.lastOrbitDateMs = date.getTime();
 
-    // Dispose old orbit geometries cleanly
     for (const line of this.orbitLines.values()) {
       line.geometry.dispose();
       this.orbitGroup.remove(line);
@@ -544,7 +569,7 @@ export class SolarSystem {
       const mat = new THREE.LineBasicMaterial({
         color: new THREE.Color(BODIES[id].accentColor),
         transparent: true,
-        opacity: isMoon ? 0.16 : 0.17,
+        opacity: isMoon ? 0.14 : 0.15,
         depthWrite: false,
       });
       const line = new THREE.Line(geo, mat);
@@ -554,7 +579,6 @@ export class SolarSystem {
       this.orbitGroup.add(line);
     }
 
-    // Update asteroid belt scale
     this.asteroidBelt.updateScale(scaleMode, ASTRO_UNITS_PER_AU);
   }
 
@@ -562,26 +586,24 @@ export class SolarSystem {
     this.orbitGroup.visible = visible;
   }
 
+  public setMeteorsVisible(visible: boolean): void {
+    this.meteors.setEnabled(visible);
+  }
+
   public setSelectedBodyHighlight(selectedId: BodyId | null): void {
     for (const [id, mat] of this.orbitMaterials.entries()) {
       const isMoon = BODIES[id].category === 'moon';
-      if (id === selectedId) {
-        mat.opacity = 0.48;
-      } else {
-        mat.opacity = isMoon ? 0.14 : 0.16;
-      }
+      mat.opacity = id === selectedId ? 0.44 : isMoon ? 0.13 : 0.14;
     }
   }
 
   public applyQuality(quality: ResolvedQuality, focusBody: BodyId | null): void {
     this.textures.setQuality(quality);
-    // Keep asteroid belt & aurora detail responsive to quality tier
     this.asteroidBelt.mesh.count =
-      quality === 'low' ? 600 : quality === 'medium' ? 1200 : quality === 'high' ? 1900 : 2400;
+      quality === 'low' ? 500 : quality === 'medium' ? 1100 : quality === 'high' ? 1700 : 2200;
     this.earthAuroraMesh.visible = true;
-    this.earthAuroraMat.uniforms.uIntensity.value = quality === 'low' ? 0.78 : 1.05;
+    this.earthAuroraMat.uniforms.uIntensity.value = quality === 'low' ? 0.82 : 1.08;
 
-    // Lazy-load 8K ultra textures on demand when inspecting hero bodies at high/ultra quality
     if (quality === 'ultra') {
       this.textures.requestUltraUpgrade('milky_way', quality);
     }
@@ -597,19 +619,16 @@ export class SolarSystem {
     }
   }
 
-  /**
-   * Updates all celestial positions, orientations, shader uniforms, eclipse shadows,
-   * ring shadows, and Sun occlusion in Floating-Origin camera-relative GPU space.
-   */
   public update(
     frame: EphemerisFrame,
     originWorld: Vec3D,
     camera: THREE.PerspectiveCamera,
+    dt: number,
     elapsedSec: number,
     simEpochMs: number,
     scaleMode: ScaleMode,
+    focusBody: BodyId | null,
   ): void {
-    // Rebuild orbits if scale mode changed or simulated date jumped by > 120 days (keeps moon/planet ellipses fresh)
     if (
       scaleMode !== this.currentScaleMode ||
       Math.abs(simEpochMs - this.lastOrbitDateMs) > 120 * 86400 * 1000
@@ -617,20 +636,20 @@ export class SolarSystem {
       this.rebuildOrbitLines(new Date(simEpochMs), scaleMode);
     }
 
-    // 1. Place every celestial body relative to Floating Origin (eliminates Float32 jitter at 30 AU!)
+    // 1. Floating-Origin body placement
     for (const id of BODY_ORDER) {
       const state = frame[id];
       const node = this.nodes[id];
-      const rx = state.worldPos.x - originWorld.x;
-      const ry = state.worldPos.y - originWorld.y;
-      const rz = state.worldPos.z - originWorld.z;
-
-      node.root.position.set(rx, ry, rz);
+      node.root.position.set(
+        state.worldPos.x - originWorld.x,
+        state.worldPos.y - originWorld.y,
+        state.worldPos.z - originWorld.z,
+      );
       node.root.scale.setScalar(state.worldRadius);
       node.bodyMesh.quaternion.copy(state.orientation);
     }
 
-    // Keep Skybox & Starfield centered on camera (infinite parallax feel + subtle foreground star parallax)
+    // Skybox & multi-layer starfield anchored around camera
     this.milkyWayDome.position.copy(camera.position);
     this.starfield.position.set(
       camera.position.x * 0.996,
@@ -638,17 +657,16 @@ export class SolarSystem {
       camera.position.z * 0.996,
     );
 
-    // Position Sun light & asteroid belt relative to floating origin
     const sunNode = this.nodes.sun;
-    this.sunLight.position.copy(sunNode.root.position);
-    this.asteroidBelt.mesh.position.copy(sunNode.root.position);
-    const simDaysSinceJ2000 = (simEpochMs - Date.UTC(2000, 0, 1, 12, 0, 0)) / 86400000;
-    this.asteroidBelt.updateRotation(simDaysSinceJ2000);
-
-    // Anchor orbit lines to their parent bodies in floating-origin space
     const sunPos = sunNode.root.position;
     const earthPos = this.nodes.earth.root.position;
     const jupiterPos = this.nodes.jupiter.root.position;
+
+    this.sunLight.position.copy(sunPos);
+    this.asteroidBelt.mesh.position.copy(sunPos);
+    const simDaysSinceJ2000 = (simEpochMs - Date.UTC(2000, 0, 1, 12, 0, 0)) / 86400000;
+    this.asteroidBelt.updateRotation(simDaysSinceJ2000);
+
     for (const [id, line] of this.orbitLines.entries()) {
       if (id === 'moon') {
         line.position.copy(earthPos);
@@ -659,52 +677,60 @@ export class SolarSystem {
       }
     }
 
-    // 2. Compute real-time Solar Occlusion by all planets & moons for Sun corona & lens flare!
-    const occlusion = this.computeSunOcclusion(frame, originWorld, camera);
+    // 2. Exact analytical Sun visibility [0..1] + zero-pierce depth-tested flare billboard!
+    const visibility = this.computeSunVisibility(frame, originWorld, camera);
+    this.lastSunVisibility = visibility;
+
     this.sunPhotoMat.uniforms.uTime.value = elapsedSec;
     this.sunCoronaMat.uniforms.uTime.value = elapsedSec;
-    this.sunCoronaMat.uniforms.uOcclusion.value = occlusion;
+    this.sunCoronaMat.uniforms.uVisibility.value = visibility;
     this.sunFlareMat.uniforms.uTime.value = elapsedSec;
-    this.sunFlareMat.uniforms.uOcclusion.value = occlusion;
+    this.sunFlareMat.uniforms.uVisibility.value = visibility;
 
-    // Orient and dynamically size the solar flare billboard so it looks cinematic at both close & distant views
-    this.sunFlareMesh.quaternion.copy(camera.quaternion);
     const camDistToSun = camera.position.distanceTo(sunPos);
     const sunR = frame.sun.worldRadius;
-    // Apparent flare size scales smoothly with distance so Sun looks luminous even from Saturn/Neptune
-    const flareWorldSize = Math.max(sunR * 7.2, camDistToSun * 0.24);
-    this.sunFlareMesh.scale.setScalar(flareWorldSize / Math.max(sunR, 1e-4));
+    // Place flare quad just outside the Sun's front hemisphere (1.06 * sunR toward camera).
+    // Any opaque planet (Earth/Moon/Saturn) between camera and Sun has strictly smaller Z depth,
+    // so hardware depthTest: true + logarithmicDepthBuffer prevents ANY flare bleed-through!
+    this._vSunToCam.subVectors(camera.position, sunPos).normalize();
+    this.sunFlareMesh.position.copy(sunPos).addScaledVector(this._vSunToCam, sunR * 1.06);
+    this.sunFlareMesh.quaternion.copy(camera.quaternion);
+    const flareWorldSize = Math.max(sunR * 5.6, Math.min(camDistToSun * 0.22, sunR * 22.0));
+    this.sunFlareMesh.scale.setScalar(flareWorldSize);
+    this.sunFlareMesh.visible = visibility > 0.002;
     this.sunFlareMat.uniforms.uIntensity.value = THREE.MathUtils.clamp(
-      1.15 - THREE.MathUtils.smoothstep(camDistToSun, sunR * 2.2, sunR * 6.0) * 0.25,
-      0.72,
-      1.15,
+      1.08 - THREE.MathUtils.smoothstep(camDistToSun, sunR * 2.2, sunR * 6.0) * 0.24,
+      0.68,
+      1.08,
     );
 
-    // 3. Update Earth uniforms (trueSunDir, independent cloud drift, aurora animation, Moon eclipse shadow)
+    // 3. Earth uniforms (surface, clouds, optical-path atmosphere, 16-curtain living aurora)
     const eSun = frame.earth.trueSunDir;
+    const earthR = frame.earth.worldRadius;
     this.earthSurfaceMat.uniforms.uSunDir.value.set(eSun.x, eSun.y, eSun.z);
     this.earthCloudMat.uniforms.uSunDir.value.set(eSun.x, eSun.y, eSun.z);
     this.earthAtmosMat.uniforms.uSunDir.value.set(eSun.x, eSun.y, eSun.z);
+    this.earthAtmosMat.uniforms.uEarthCenter.value.copy(earthPos);
+    this.earthAtmosMat.uniforms.uEarthRadius.value = earthR;
+    this.earthAtmosMat.uniforms.uAtmosRadius.value = earthR * 1.072;
     this.earthAuroraMat.uniforms.uSunDir.value.set(eSun.x, eSun.y, eSun.z);
 
-    // Independent natural cloud drift (subtle zonal trade-wind progression)
-    const cloudOffset = (elapsedSec * 0.0011) % 1.0;
+    const cloudOffset = (elapsedSec * 0.00095) % 1.0;
     this.earthSurfaceMat.uniforms.uCloudOffset.value = cloudOffset;
     this.earthCloudMat.uniforms.uCloudOffset.value = cloudOffset;
     this.earthCloudMat.uniforms.uTime.value = elapsedSec;
     this.earthAuroraMat.uniforms.uTime.value = elapsedSec;
 
-    // Moon eclipse shadow on Earth
     this.earthSurfaceMat.uniforms.uEclipseOccluderPos.value.copy(this.nodes.moon.root.position);
     this.earthSurfaceMat.uniforms.uEclipseOccluderRadius.value = frame.moon.worldRadius;
 
-    // 4. Update Moon uniforms (exact astronomical sun direction + Earth shadow lunar eclipse!)
+    // 4. Moon uniforms
     const mSun = frame.moon.trueSunDir;
     this.moonMat.uniforms.uSunDir.value.set(mSun.x, mSun.y, mSun.z);
     this.moonMat.uniforms.uEarthPos.value.copy(earthPos);
-    this.moonMat.uniforms.uEarthRadius.value = frame.earth.worldRadius;
+    this.moonMat.uniforms.uEarthRadius.value = earthR;
 
-    // 5. Update Jupiter uniforms & Galilean moon transit shadows
+    // 5. Jupiter & Galilean moons
     const jSun = frame.jupiter.trueSunDir;
     this.jupiterMat.uniforms.uSunDir.value.set(jSun.x, jSun.y, jSun.z);
     this.jupiterMat.uniforms.uTime.value = elapsedSec;
@@ -718,7 +744,6 @@ export class SolarSystem {
       moonPosArr[i].copy(this.nodes[mId].root.position);
       moonRadArr[i] = frame[mId].worldRadius;
 
-      // Also pass Jupiter's position/radius to each Galilean moon so it enters eclipse behind Jupiter!
       const mMat = this.planetMats.get(mId);
       if (mMat) {
         const ms = frame[mId].trueSunDir;
@@ -729,7 +754,7 @@ export class SolarSystem {
       }
     }
 
-    // 6. Update Saturn & Ring mutual shadows
+    // 6. Saturn & Rings mutual shadows
     const sSun = frame.saturn.trueSunDir;
     const satPos = this.nodes.saturn.root.position;
     const satR = frame.saturn.worldRadius;
@@ -748,7 +773,7 @@ export class SolarSystem {
     const sAtmos = this.atmosMats.get('saturn');
     if (sAtmos) sAtmos.uniforms.uSunDir.value.set(sSun.x, sSun.y, sSun.z);
 
-    // 7. Update remaining planets (Mercury, Venus, Mars, Uranus, Neptune)
+    // 7. Remaining planets
     const others: BodyId[] = ['mercury', 'venus', 'mars', 'uranus', 'neptune'];
     for (const id of others) {
       const pSun = frame[id].trueSunDir;
@@ -767,13 +792,16 @@ export class SolarSystem {
       frame.uranus.trueSunDir.y,
       frame.uranus.trueSunDir.z,
     );
+
+    // 8. Low-frequency natural meteors
+    this.meteors.update(dt, frame, originWorld, camera, focusBody);
   }
 
   /**
-   * Computes smooth [0..1] solar occlusion fraction by intersecting the camera->Sun sightline
-   * against every planet and moon sphere.
+   * Computes exact visible disk fraction [0..1] of the Sun from the camera by intersecting
+   * the camera->Sun sightline with every opaque planet and moon sphere.
    */
-  private computeSunOcclusion(
+  public computeSunVisibility(
     frame: EphemerisFrame,
     originWorld: Vec3D,
     camera: THREE.PerspectiveCamera,
@@ -786,15 +814,15 @@ export class SolarSystem {
     );
     this._vToSun.subVectors(this._vSun, this._vCam);
     const distSun = this._vToSun.length();
-    if (distSun < 1e-4) return 0;
+    if (distSun < 1e-4) return 1;
     this._vToSun.divideScalar(distSun);
 
-    // Also fade flare gently if Sun is behind camera
+    // Fade cleanly if Sun is outside forward hemisphere of camera
     const camForward = this._vPole.set(0, 0, -1).applyQuaternion(camera.quaternion);
-    if (camForward.dot(this._vToSun) < -0.1) return 1;
+    if (camForward.dot(this._vToSun) < -0.15) return 0;
 
-    const alphaSun = Math.atan(frame.sun.worldRadius / distSun);
-    let maxOcc = 0;
+    const alphaSun = Math.asin(Math.min(0.9999, frame.sun.worldRadius / distSun));
+    let minVis = 1.0;
 
     for (const id of BODY_ORDER) {
       if (id === 'sun') continue;
@@ -807,26 +835,17 @@ export class SolarSystem {
       const proj = this._vToOcc.dot(this._vToSun);
       if (proj <= 0 || proj >= distSun) continue;
       const distOcc = this._vToOcc.length();
-      if (distOcc < st.worldRadius) return 1;
+      if (distOcc <= st.worldRadius) return 0;
 
       const cosSep = THREE.MathUtils.clamp(proj / distOcc, -1, 1);
       const sep = Math.acos(cosSep);
       const alphaOcc = Math.asin(Math.min(0.9999, st.worldRadius / distOcc));
 
-      if (sep < alphaSun + alphaOcc) {
-        let occ: number;
-        if (sep + alphaSun <= alphaOcc) {
-          occ = 1.0;
-        } else {
-          const linearOverlap = (alphaSun + alphaOcc - sep) / Math.max(2 * alphaSun, 1e-6);
-          const areaCap = Math.min(1, (alphaOcc / Math.max(alphaSun, 1e-6)) ** 2);
-          occ = THREE.MathUtils.clamp(linearOverlap, 0, 1) * Math.max(areaCap, 0.25);
-        }
-        if (occ > maxOcc) maxOcc = occ;
-      }
+      const vis = computeCircleVisibleFraction(alphaSun, alphaOcc, sep);
+      if (vis < minVis) minVis = vis;
     }
 
-    return THREE.MathUtils.clamp(maxOcc, 0, 1);
+    return THREE.MathUtils.clamp(minVis, 0, 1);
   }
 
   public dispose(): void {
@@ -848,6 +867,7 @@ export class SolarSystem {
     for (const mat of this.orbitMaterials.values()) {
       mat.dispose();
     }
+    this.meteors.dispose();
     this.milkyWayDome.geometry.dispose();
     (this.milkyWayDome.material as THREE.Material).dispose();
     this.starfield.geometry.dispose();
