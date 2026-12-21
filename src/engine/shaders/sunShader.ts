@@ -64,20 +64,20 @@ export function createSunPhotosphereMaterial(sunMap: THREE.Texture): THREE.Shade
         float sunspot = smoothstep(0.68, 0.85, spotField) * (1.0 - abs(vLocalPos.y) * 1.6);
         plasma *= (1.0 - clamp(sunspot, 0.0, 0.75) * 0.62);
 
-        // Eddington-Barbier limb darkening (rich fiery texture without flat white blowout)
-        float limb = spow(mu, 0.58);
-        vec3 deepRed = vec3(0.62, 0.13, 0.015);
-        vec3 richOrange = vec3(1.04, 0.39, 0.05);
-        vec3 warmGold = vec3(1.30, 0.78, 0.24);
-        vec3 brightCore = vec3(1.42, 1.08, 0.58);
+        // Eddington-Barbier limb darkening with true HDR stellar incandescence (radiant star, not flat yellow ball!)
+        float limb = spow(mu, 0.52);
+        vec3 deepRed = vec3(0.76, 0.18, 0.02);
+        vec3 richOrange = vec3(1.28, 0.52, 0.09);
+        vec3 warmGold = vec3(1.75, 1.18, 0.48);
+        vec3 brightCore = vec3(2.30, 1.96, 1.42);
 
-        vec3 col = mix(deepRed, richOrange, smoothstep(0.06, 0.42, plasma));
-        col = mix(col, warmGold, smoothstep(0.36, 0.74, plasma));
-        col = mix(col, brightCore, smoothstep(0.68, 0.98, plasma) * limb);
+        vec3 col = mix(deepRed, richOrange, smoothstep(0.05, 0.40, plasma));
+        col = mix(col, warmGold, smoothstep(0.32, 0.72, plasma));
+        col = mix(col, brightCore, smoothstep(0.60, 0.96, plasma) * limb);
 
-        col *= mix(0.42, 0.98, limb);
-        float chromo = spow(1.0 - mu, 4.0) * (0.45 + 0.55 * (gran * 0.5 + 0.5));
-        col += vec3(1.05, 0.32, 0.04) * chromo * 0.55;
+        col *= mix(0.48, 1.18, limb);
+        float chromo = spow(1.0 - mu, 3.6) * (0.50 + 0.50 * (gran * 0.5 + 0.5));
+        col += vec3(1.30, 0.46, 0.08) * chromo * 0.65;
 
         gl_FragColor = vec4(col, 1.0);
         ${LOGDEPTH_FRAG}
@@ -133,9 +133,9 @@ export function createSunCoronaMaterial(): THREE.ShaderMaterial {
         float fine = snoise(vLocalPos * 11.0 - vec3(uTime * 0.07)) * 0.5 + 0.5;
         float intensity = glow * (0.66 + 0.34 * streamer + 0.14 * fine);
 
-        float vis = mix(0.06, 1.0, smoothstep(0.0, 0.35, uVisibility));
-        vec3 col = mix(vec3(0.95, 0.36, 0.06), vec3(1.15, 0.78, 0.34), spow(rim, 1.8));
-        gl_FragColor = vec4(col * intensity * 0.80 * vis, clamp(intensity * vis, 0.0, 1.0));
+        float vis = mix(0.02, 1.0, smoothstep(0.0, 0.30, uVisibility));
+        vec3 col = mix(vec3(1.08, 0.48, 0.12), vec3(1.62, 1.28, 0.82), spow(rim, 1.6));
+        gl_FragColor = vec4(col * intensity * 1.05 * vis, clamp(intensity * vis, 0.0, 1.0));
         ${LOGDEPTH_FRAG}
       }
     `,

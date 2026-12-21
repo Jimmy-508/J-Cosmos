@@ -88,6 +88,13 @@ export const ClockOverlay: React.FC<ClockOverlayProps> = ({
     ? String(hoursRaw).padStart(2, '0')
     : String(hoursRaw % 12 === 0 ? 12 : hoursRaw % 12).padStart(2, '0');
 
+  const h0 = displayHour[0];
+  const h1 = displayHour[1];
+  const m0 = minutes[0];
+  const m1 = minutes[1];
+  const s0 = seconds[0];
+  const s1 = seconds[1];
+
   const year = nowDate.getFullYear();
   const month = nowDate.getMonth() + 1;
   const day = nowDate.getDate();
@@ -127,19 +134,30 @@ export const ClockOverlay: React.FC<ClockOverlayProps> = ({
       aria-label="即時星際時鐘"
     >
       <div className="clock-time">
-        <span>{displayHour}</span>
-        <span className="clock-colon">:</span>
-        <span>{minutes}</span>
-        {settings.showSeconds && <span className="clock-seconds">{seconds}</span>}
+        <span className="clock-hm-group">
+          <span className="clock-digit">{h0}</span>
+          <span className="clock-digit">{h1}</span>
+          <span className="clock-colon">:</span>
+          <span className="clock-digit">{m0}</span>
+          <span className="clock-digit">{m1}</span>
+        </span>
+        {settings.showSeconds && (
+          <span className="clock-seconds" aria-label="秒數">
+            <span className="clock-sec-digit">{s0}</span>
+            <span className="clock-sec-digit">{s1}</span>
+          </span>
+        )}
         {!settings.format24h && <span className="clock-ampm">{isPm ? 'PM' : 'AM'}</span>}
       </div>
 
       <div className="clock-date-row">
-        <span>
-          {year} 年 {month} 月 {day} 日
+        <span className="clock-date-text">
+          <span className="clock-date-num">{year}</span> 年{' '}
+          <span className="clock-date-num-sm">{month}</span> 月{' '}
+          <span className="clock-date-num-sm">{day}</span> 日
         </span>
         <span className="clock-date-sep">·</span>
-        <span>{weekday}</span>
+        <span className="clock-weekday">{weekday}</span>
       </div>
 
       {!timeSnapshot.isRealTime && (

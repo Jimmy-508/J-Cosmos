@@ -380,9 +380,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
       {/* 6. Ephemeris & Credits */}
       <div className="settings-section">
-        <div className="settings-section-title">J-Cosmos V1.2 — 天文引擎與材質授權</div>
+        <div className="settings-section-title">J-Cosmos V1.6 — 天文引擎與材質授權</div>
         <p style={{ fontSize: 11, lineHeight: 1.55, color: 'var(--text-muted)' }}>
-          天文運算採 <strong style={{ color: 'var(--text-secondary)' }}>astronomy-engine</strong>（VSOP87 行星理論、ELP/MPP02 月球理論、IAU 2006/2000A 地球自轉 GAST、Meeus 伽利略衛星理論）及 IAU 2018 軸向自轉元素（適用 1900–2100 年，精度 ±1 角分內）。支援完整離線 PWA 與自託管 OFL 1.1 字型。雲層、極光與流星均為藝術化即時物理近似模擬。材質來源：Solar System Scope (INOVE, CC BY 4.0)。
+          天文運算採 <strong style={{ color: 'var(--text-secondary)' }}>astronomy-engine</strong>（VSOP87 行星理論、ELP/MPP02 月球理論、IAU 2006/2000A 地球自轉 GAST、Meeus 伽利略衛星理論）及 IAU 2018 軸向自轉元素（適用 1900–2100 年，精度 ±1 角分內）。支援完整離線 PWA 與自託管 OFL 1.1 字型。
+          <br />
+          <span style={{ color: 'rgba(218, 226, 240, 0.78)' }}>
+            藝術模擬說明：南北極光、大氣雲層流動與偶發流星均為程序化藝術物理近似模擬，非即時太空氣象或氣象衛星資料。
+          </span>
+          <br />
+          材質來源：Solar System Scope (INOVE, CC BY 4.0)。
         </p>
       </div>
     </div>

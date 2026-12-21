@@ -46,35 +46,6 @@ import {
 import type { QualityProfile } from '../perf/AdaptiveQualityManager';
 import { MeteorSystem } from './MeteorSystem';
 
-/**
- * Pre-allocated 29-point Eddington-Barbier limb-darkened concentric disk quadrature
- * for computing the exact luminance-weighted centroid of a partially eclipsed Sun
- * across ALL occluding bodies (Earth, Moon, Jupiter, Saturn, etc.) with ZERO per-frame GC!
- */
-interface DiskSample {
-  u: number;
-  v: number;
-  w: number;
-}
-const SUN_DISK_SAMPLES: DiskSample[] = (() => {
-  const pts: DiskSample[] = [{ u: 0, v: 0, w: 1.0 }];
-  const rings = [
-    { r: 0.42, count: 8 },
-    { r: 0.76, count: 12 },
-    { r: 0.94, count: 8 },
-  ];
-  for (const ring of rings) {
-    // Physical solar limb darkening weighting: pow(1 - r^2, 0.30)
-    const mu = Math.sqrt(Math.max(0.02, 1 - ring.r * ring.r));
-    const w = Math.pow(mu, 0.30);
-    for (let i = 0; i < ring.count; i++) {
-      const a = (i / ring.count) * Math.PI * 2 + ring.r * 0.5;
-      pts.push({ u: Math.cos(a) * ring.r, v: Math.sin(a) * ring.r, w });
-    }
-  }
-  return pts;
-})();
-
 export interface CelestialNode {
   id: BodyId;
   root: THREE.Group;
@@ -84,28 +55,62 @@ export interface CelestialNode {
 }
 
 /**
+ * Exact C-infinity analytical circle-circle eclipse geometry:
+ * Returns both the exact visible disk fraction [0..1] AND the exact analytical outward
+ * angular shift (radians) of the visible solar crescent's geometric centroid away from the
+ * occluder center!
+ *
+ * Derivation: For Sun radius r1 at origin and occluder radius r2 at +d along X:
+ * - Overlap lens area = A1 + A2 where A1 = r1^2*theta1 - x_c*h and A2 = r2^2*theta2 - (d - x_c)*h.
+ * - First moment of overlap about Sun center: M_ov = d * A2 (the (2/3)h^3 terms cancel identically!).
+ * - Therefore visible crescent centroid sits at x_vis = -(d * A2) / (pi*r1^2 - A_ov), i.e. shifted
+ *   strictly AWAY from the occluder by shift = (d * A2) / A_vis!
+ *
+ * 100% smooth (C-infinity), ZERO discrete sample popping, ZERO frame-to-frame jitter!
+ */
+export function computeAnalyticalLuneEclipse(
+  r1: number,
+  r2: number,
+  d: number,
+): { vis: number; shift: number } {
+  if (r1 <= 1e-9) return { vis: 1, shift: 0 };
+  if (d >= r1 + r2) return { vis: 1, shift: 0 };
+  if (d + r1 <= r2) return { vis: 0, shift: 0 };
+
+  const r1Sq = r1 * r1;
+  const r2Sq = r2 * r2;
+  const sunArea = Math.PI * r1Sq;
+
+  if (d + r2 <= r1) {
+    // Small transit completely inside solar disk
+    const ovArea = Math.PI * r2Sq;
+    const visArea = Math.max(1e-12, sunArea - ovArea);
+    const vis = Math.max(0, Math.min(1, visArea / sunArea));
+    const shift = Math.min(0.94 * r1, (d * ovArea) / visArea);
+    return { vis, shift };
+  }
+
+  const dSafe = Math.max(1e-9, d);
+  const xc = (dSafe * dSafe + r1Sq - r2Sq) / (2 * dSafe);
+  const h = Math.sqrt(Math.max(0, r1Sq - xc * xc));
+  const theta1 = Math.acos(Math.max(-1, Math.min(1, xc / r1)));
+  const theta2 = Math.acos(Math.max(-1, Math.min(1, (dSafe - xc) / r2)));
+
+  const a1 = r1Sq * theta1 - xc * h;
+  const a2 = r2Sq * theta2 - (dSafe - xc) * h;
+  const ovArea = Math.max(0, a1 + a2);
+  const visArea = Math.max(1e-12, sunArea - ovArea);
+  const vis = Math.max(0, Math.min(1, visArea / sunArea));
+  const shift = Math.min(0.94 * r1, Math.max(0, (dSafe * a2) / visArea));
+  return { vis, shift };
+}
+
+/**
  * Computes exact analytical visible fraction [0..1] of a disk of angular radius r1 (Sun)
  * when partially or fully eclipsed by an occluder disk of angular radius r2 at angular separation d.
  */
 export function computeCircleVisibleFraction(r1: number, r2: number, d: number): number {
-  if (r1 <= 1e-9) return 1;
-  if (d >= r1 + r2) return 1; // No overlap
-  if (d + r1 <= r2) return 0; // Sun completely behind occluder!
-  if (d + r2 <= r1) {
-    // Small transit completely inside solar disk
-    return Math.max(0, 1 - (r2 * r2) / (r1 * r1));
-  }
-  const r1Sq = r1 * r1;
-  const r2Sq = r2 * r2;
-  const dSq = d * d;
-  const cosA = Math.max(-1, Math.min(1, (dSq + r1Sq - r2Sq) / (2 * d * r1)));
-  const cosB = Math.max(-1, Math.min(1, (dSq + r2Sq - r1Sq) / (2 * d * r2)));
-  const part1 = r1Sq * Math.acos(cosA);
-  const part2 = r2Sq * Math.acos(cosB);
-  const part3 = 0.5 * Math.sqrt(Math.max(0, (-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2)));
-  const overlapArea = part1 + part2 - part3;
-  const sunArea = Math.PI * r1Sq;
-  return Math.max(0, Math.min(1, 1 - overlapArea / sunArea));
+  return computeAnalyticalLuneEclipse(r1, r2, d).vis;
 }
 
 /**
@@ -162,11 +167,8 @@ export class SolarSystem {
   private readonly _vToOcc = new THREE.Vector3();
   private readonly _vPole = new THREE.Vector3();
   private readonly _vTanRight = new THREE.Vector3();
-  private readonly _vTanUp = new THREE.Vector3();
-  private readonly _vSampleDir = new THREE.Vector3();
+  private readonly _vShiftAccum = new THREE.Vector3();
   private readonly _vCentroid = new THREE.Vector3();
-  private readonly _occDirs: THREE.Vector3[] = Array.from({ length: 14 }, () => new THREE.Vector3());
-  private readonly _occCosAlpha = new Float64Array(14);
 
   constructor(private readonly textures: TextureManager) {
     this.sunLight = new THREE.PointLight('#fff0dc', 1.45, 0, 0);
@@ -896,12 +898,12 @@ export class SolarSystem {
   }
 
   /**
-   * Computes exact visible solar disk fraction [0..1] AND the luminance-weighted 3D position
-   * of the exposed solar crescent across ALL foreground occluding bodies (zero per-frame GC).
+   * Computes exact C-infinity analytical visible solar disk fraction [0..1] AND the exact
+   * visible-crescent 3D centroid position across ALL foreground occluding bodies (zero GC, zero jitter!).
    *
    * - Fully occluded -> visibility = 0 (direct lens flare strictly disabled!)
-   * - Partially emerged -> visibleSunPos shifts onto the EXPOSED solar crescent outside Earth's/planet's limb
-   *   so the Lens Flare NEVER appears centered on the dark foreground planet surface!
+   * - Partially emerged -> visibleSunPos shifts smoothly onto the EXPOSED solar crescent outside
+   *   Earth's/planet's limb via exact analytical lune centroid integration — NEVER pops or jitters!
    * - Fully visible -> visibleSunPos matches the exact geometric Sun center!
    */
   public computeSunOcclusionState(
@@ -936,8 +938,9 @@ export class SolarSystem {
 
     const sunR = effectiveSunRadius ?? frame.sun.worldRadius;
     const alphaSun = Math.asin(Math.min(0.9999, sunR / distSun));
-    let minVis = 1.0;
-    let activeOccCount = 0;
+    let combinedVis = 1.0;
+    this._vShiftAccum.set(0, 0, 0);
+    let totalShiftWeight = 0;
 
     for (const id of BODY_ORDER) {
       if (id === 'sun') continue;
@@ -960,76 +963,53 @@ export class SolarSystem {
       const alphaOcc = Math.asin(Math.min(0.9999, st.worldRadius / distOcc));
 
       if (sep < alphaSun + alphaOcc) {
-        const vis = computeCircleVisibleFraction(alphaSun, alphaOcc, sep);
-        if (vis < minVis) minVis = vis;
-        if (activeOccCount < this._occDirs.length) {
-          this._occDirs[activeOccCount].copy(this._vToOcc).divideScalar(distOcc);
-          this._occCosAlpha[activeOccCount] = Math.cos(alphaOcc);
-          activeOccCount++;
+        const { vis, shift } = computeAnalyticalLuneEclipse(alphaSun, alphaOcc, sep);
+        // Smooth multiplicative combination handles multi-body simultaneous eclipse with zero steps
+        combinedVis *= vis;
+        if (vis <= 0.0001) {
+          this.lastSunVisibility = 0;
+          return;
+        }
+        if (shift > 1e-9) {
+          // Outward tangent vector on the celestial sphere pointing strictly AWAY from the occluder
+          const invDistOcc = 1 / distOcc;
+          const occDotSun = proj * invDistOcc;
+          this._vTanRight.set(
+            this._vToSun.x * occDotSun - this._vToOcc.x * invDistOcc,
+            this._vToSun.y * occDotSun - this._vToOcc.y * invDistOcc,
+            this._vToSun.z * occDotSun - this._vToOcc.z * invDistOcc,
+          );
+          const lenSq = this._vTanRight.lengthSq();
+          if (lenSq > 1e-12) {
+            this._vTanRight.multiplyScalar(1 / Math.sqrt(lenSq));
+            const occWeight = 1.0 - vis;
+            this._vShiftAccum.addScaledVector(this._vTanRight, shift * occWeight);
+            totalShiftWeight += occWeight;
+          }
         }
       }
     }
 
-    const analyticalVis = THREE.MathUtils.clamp(minVis, 0, 1);
+    const analyticalVis = THREE.MathUtils.clamp(combinedVis, 0, 1);
     this.lastSunVisibility = analyticalVis;
 
     // Fast path: 100% occluded or 100% unobstructed -> centroid is exact Sun center (or flare hidden!)
-    if (analyticalVis <= 0.002 || analyticalVis >= 0.996 || activeOccCount === 0) {
+    if (analyticalVis <= 0.0015 || analyticalVis >= 0.999 || totalShiftWeight <= 1e-9) {
       return;
     }
 
-    // Partial eclipse: 29-point Eddington-Barbier weighted visible-crescent centroid calculation!
-    // Build orthonormal tangent basis perpendicular to _vToSun
-    if (Math.abs(this._vToSun.y) < 0.92) {
-      this._vTanRight.set(0, 1, 0).cross(this._vToSun).normalize();
-    } else {
-      this._vTanRight.set(1, 0, 0).cross(this._vToSun).normalize();
-    }
-    this._vTanUp.crossVectors(this._vToSun, this._vTanRight).normalize();
-
-    const tanAlphaSun = Math.tan(alphaSun);
-    this._vCentroid.set(0, 0, 0);
-    let visibleWeight = 0;
-
-    for (let i = 0; i < SUN_DISK_SAMPLES.length; i++) {
-      const s = SUN_DISK_SAMPLES[i];
-      this._vSampleDir
-        .copy(this._vToSun)
-        .addScaledVector(this._vTanRight, s.u * tanAlphaSun)
-        .addScaledVector(this._vTanUp, s.v * tanAlphaSun)
-        .normalize();
-
-      let occluded = false;
-      for (let k = 0; k < activeOccCount; k++) {
-        if (this._vSampleDir.dot(this._occDirs[k]) > this._occCosAlpha[k]) {
-          occluded = true;
-          break;
-        }
-      }
-      if (!occluded) {
-        this._vCentroid.addScaledVector(this._vSampleDir, s.w);
-        visibleWeight += s.w;
-      }
-    }
-
-    if (visibleWeight > 1e-6) {
-      this._vCentroid.normalize();
-      this.lastVisibleSunPos.copy(this._vCam).addScaledVector(this._vCentroid, distSun);
-      this.lastSunCrescentTightness = 1.0 - analyticalVis;
-    } else {
-      // Edge sliver thinner than quadrature spacing: shift analytically to outer exposed limb away from primary occluder!
+    // Apply C-infinity smooth outward angular shift onto the exposed solar crescent!
+    this._vShiftAccum.divideScalar(totalShiftWeight);
+    const shiftAngle = Math.min(0.94 * alphaSun, this._vShiftAccum.length());
+    if (shiftAngle > 1e-8) {
+      this._vShiftAccum.normalize();
       this._vCentroid
         .copy(this._vToSun)
-        .addScaledVector(this._occDirs[0], -this._vToSun.dot(this._occDirs[0]));
-      if (this._vCentroid.lengthSq() > 1e-10) {
-        this._vCentroid.normalize();
-        this._vSampleDir
-          .copy(this._vToSun)
-          .addScaledVector(this._vCentroid, tanAlphaSun * 0.94)
-          .normalize();
-        this.lastVisibleSunPos.copy(this._vCam).addScaledVector(this._vSampleDir, distSun);
-        this.lastSunCrescentTightness = 1.0;
-      }
+        .multiplyScalar(Math.cos(shiftAngle))
+        .addScaledVector(this._vShiftAccum, Math.sin(shiftAngle))
+        .normalize();
+      this.lastVisibleSunPos.copy(this._vCam).addScaledVector(this._vCentroid, distSun);
+      this.lastSunCrescentTightness = 1.0 - analyticalVis;
     }
   }
 

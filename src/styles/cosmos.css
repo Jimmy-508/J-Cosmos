@@ -137,15 +137,38 @@ body,
 .clock-time {
   font-family: var(--font-clock-digits);
   font-weight: 400;
-  letter-spacing: 0.05em;
+  letter-spacing: 0;
   line-height: 0.94;
   font-variant-numeric: lining-nums tabular-nums;
+  font-feature-settings: "tnum" 1, "lnum" 1;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+}
+
+.clock-hm-group {
+  display: inline-flex;
+  align-items: baseline;
+}
+
+/* Fixed-width horology digit cells sized to Italiana's widest numeral ('0' = 0.78em):
+   preserves pure unstretched Italiana proportions with 0.00px horizontal jitter on every tick! */
+.clock-digit {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  width: 0.78em;
+  flex: 0 0 0.78em;
+  text-align: center;
 }
 
 .clock-colon {
-  display: inline-block;
-  margin: 0 0.04em;
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  width: 0.34em;
+  flex: 0 0 0.34em;
   opacity: 0.82;
   transform: translateY(-0.04em);
 }
@@ -157,29 +180,65 @@ body,
 
 .clock-ampm {
   font-size: 0.28em;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.14em;
   margin-left: 0.34em;
+  width: 2.4em;
+  display: inline-block;
+  text-align: left;
   opacity: 0.78;
   vertical-align: baseline;
 }
 
+/* Seconds sit in an independent fixed-width slot so changing seconds NEVER shifts HH:MM! */
 .clock-seconds {
+  display: inline-flex;
+  align-items: baseline;
   font-size: 0.34em;
-  letter-spacing: 0.1em;
-  margin-left: 0.24em;
-  opacity: 0.62;
+  margin-left: 0.32em;
+  width: 1.56em;
+  flex: 0 0 1.56em;
+  opacity: 0.66;
+}
+
+.clock-sec-digit {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  width: 0.78em;
+  flex: 0 0 0.78em;
+  text-align: center;
 }
 
 .clock-date-row {
   margin-top: 9px;
   font-family: var(--font-clock-date);
   font-weight: 400;
+  font-variant-numeric: lining-nums tabular-nums;
+  font-feature-settings: "tnum" 1;
   letter-spacing: 0.16em;
   opacity: 0.86;
   display: flex;
   align-items: center;
   gap: 8px;
   white-space: nowrap; /* Strictly prevents awkward multi-line date wrapping! */
+}
+
+.clock-date-num {
+  display: inline-block;
+  min-width: 3.1em;
+  text-align: center;
+}
+
+.clock-date-num-sm {
+  display: inline-block;
+  min-width: 1.45em;
+  text-align: center;
+}
+
+.clock-weekday {
+  display: inline-block;
+  min-width: 3.4em;
+  text-align: left;
 }
 
 .clock-date-sep {

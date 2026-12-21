@@ -66,11 +66,11 @@ export class SolarLensFlare {
           return softDisc + ring;
         }
 
-        // Organic, irregular micro-diffraction angular envelope (NO rigid symmetric cross/star!)
-        float organicRays(float angle, float t) {
-          float a1 = sin(angle * 5.0 + 0.42 + t * 0.18);
-          float a2 = sin(angle * 7.0 - 1.15 - t * 0.13);
-          float a3 = sin(angle * 11.0 + 2.08 + t * 0.09);
+        // Organic, irregular micro-diffraction angular envelope (temporally stable, zero flicker!)
+        float organicRays(float angle) {
+          float a1 = sin(angle * 5.0 + 0.42);
+          float a2 = sin(angle * 7.0 - 1.15);
+          float a3 = sin(angle * 11.0 + 2.08);
           float a4 = sin(angle * 17.0 - 0.65);
           float combined = 0.42 * a1 + 0.30 * a2 + 0.18 * a3 + 0.10 * a4;
           float positive = max(0.0, combined * 0.55 + 0.45);
@@ -78,7 +78,7 @@ export class SolarLensFlare {
         }
 
         void main() {
-          if (uIntensity <= 0.001 || uVisibility <= 0.002) discard;
+          if (uIntensity <= 0.001 || uVisibility <= 0.0015) discard;
 
           vec2 aspectScale = vec2(uAspect, 1.0);
           vec2 delta = (vUv - uSunUv) * aspectScale;
@@ -90,76 +90,75 @@ export class SolarLensFlare {
           float axisAngle = atan(fromCenter.y, fromCenter.x);
           float offAxis = clamp(length(fromCenter), 0.0, 1.25);
 
-          // Scale flare organically with visible fraction: tight pinpoint diamond-ring on First Light,
-          // opening smoothly into a natural soft halo as the full solar disk clears the horizon.
-          float visSpread = 0.62 + 0.44 * sqrt(clamp(uVisibility, 0.0, 1.0));
-          float sizeK = visSpread * (1.0 + uFirstLight * 0.22);
+          // Strictly monotonic optical spread (never inflates then abruptly shrinks during sunrise!)
+          float visRoot = sqrt(clamp(uVisibility, 0.0, 1.0));
+          float sizeK = 0.68 + 0.48 * visRoot;
 
-          // 1. Soft Diamond-Ring Core & Multi-Scale Atmospheric Veiling Glare
-          //    Natural inverse-power decay (never a hard circular ring!)
-          float invCore = 1.0 / (1.0 + pow(dist * (26.0 / sizeK), 2.15));
-          float corePinpoint = exp(-dist * (30.0 / sizeK)) * (0.48 + uFirstLight * 0.96 + uCrescent * 0.30);
-          float innerHalo = invCore * (0.28 + uFirstLight * 0.34);
-          float softVeil = exp(-dist * (5.2 / sizeK)) * (0.19 + uFirstLight * 0.24)
-                         + exp(-dist * (1.9 / sizeK)) * (0.042 + uFirstLight * 0.055);
+          // LAYER 1: Radiant Incandescent Core & Multi-Scale Corona / Atmospheric Veiling Glare
+          // Strong emotional presence both at First Light AND when the full Sun rises above Earth!
+          float invCore = 1.0 / (1.0 + pow(dist * (22.0 / sizeK), 2.05));
+          float corePinpoint = exp(-dist * (26.0 / sizeK)) * (0.95 + uFirstLight * 1.15 + uCrescent * 0.32);
+          float innerHalo = invCore * (0.52 + uFirstLight * 0.38);
+          float softVeil = exp(-dist * (4.6 / sizeK)) * (0.32 + uFirstLight * 0.24)
+                         + exp(-dist * (1.75 / sizeK)) * (0.075 + uFirstLight * 0.055);
 
-          // 2. Subtle Organic Optical Rays (softly feathered, irregular lengths, rotates with lens angle)
-          float rayEnv = organicRays(angle - axisAngle * 0.35, uTime);
-          float rayFalloff = exp(-dist * (7.2 / sizeK)) * smoothstep(0.006, 0.032, dist);
-          float organicGlint = rayEnv * rayFalloff * (0.16 + uFirstLight * 0.44);
+          // LAYER 2: Delicate Organic Diffraction Glint (soft, irregular, lens-axis locked — zero flicker!)
+          float rayEnv = organicRays(angle - axisAngle * 0.28);
+          float rayFalloff = exp(-dist * (6.2 / sizeK)) * smoothstep(0.005, 0.030, dist);
+          float organicGlint = rayEnv * rayFalloff * (0.28 + uFirstLight * 0.46);
 
-          // 3. Delicate Anamorphic Horizontal Streak with subtle optical chromatic dispersion (R/G/B offset!)
+          // LAYER 3: Cinema Anamorphic Glare Streak with delicate R/G/B chromatic dispersion
           float sY = abs(delta.y);
           float sX = abs(delta.x);
-          float disp = 0.0045 * (0.6 + offAxis * 0.55);
-          float streakR = exp(-sY * (140.0 / sizeK)) * exp(-abs(delta.x - disp) * (2.05 / sizeK));
-          float streakG = exp(-sY * (155.0 / sizeK)) * exp(-sX * (2.15 / sizeK));
-          float streakB = exp(-sY * (135.0 / sizeK)) * exp(-abs(delta.x + disp) * (2.25 / sizeK));
-          float streakWide = exp(-sY * (34.0 / sizeK)) * exp(-sX * (2.9 / sizeK));
-          float streakAmp = (0.34 + uFirstLight * 0.95) * (0.65 + 0.35 * clamp(uVisibility * 2.5, 0.0, 1.0));
+          float disp = 0.0048 * (0.62 + offAxis * 0.55);
+          float streakR = exp(-sY * (128.0 / sizeK)) * exp(-abs(delta.x - disp) * (1.85 / sizeK));
+          float streakG = exp(-sY * (142.0 / sizeK)) * exp(-sX * (1.95 / sizeK));
+          float streakB = exp(-sY * (124.0 / sizeK)) * exp(-abs(delta.x + disp) * (2.05 / sizeK));
+          float streakWide = exp(-sY * (28.0 / sizeK)) * exp(-sX * (2.5 / sizeK));
+          float streakAmp = (0.58 + uFirstLight * 0.92) * smoothstep(0.0, 0.14, uVisibility);
 
-          vec3 coreCol = vec3(1.00, 0.97, 0.90);
-          vec3 warmGold = vec3(1.00, 0.72, 0.34);
-          vec3 deepAmber = vec3(0.96, 0.48, 0.16);
+          vec3 coreCol = vec3(1.00, 0.98, 0.92);
+          vec3 warmGold = vec3(1.00, 0.78, 0.42);
+          vec3 deepAmber = vec3(0.98, 0.54, 0.20);
 
-          vec3 haloTint = mix(deepAmber, warmGold, exp(-dist * 4.5));
-          haloTint = mix(haloTint, coreCol, exp(-dist * 14.0));
+          vec3 haloTint = mix(deepAmber, warmGold, exp(-dist * 4.2));
+          haloTint = mix(haloTint, coreCol, exp(-dist * 12.0));
 
           vec3 col = coreCol * corePinpoint
                    + haloTint * (innerHalo + softVeil + organicGlint);
 
-          vec3 dispStreak = vec3(streakR * 1.04, streakG * 0.94, streakB * 0.86) * 0.50
-                          + vec3(0.96, 0.86, 0.68) * streakWide * 0.16;
+          vec3 dispStreak = vec3(streakR * 1.06, streakG * 0.96, streakB * 0.88) * 0.58
+                          + vec3(0.98, 0.88, 0.72) * streakWide * 0.22;
           col += dispStreak * streakAmp;
 
-          // 4. Restrained Viewing-Angle-Reactive Internal Lens Reflections (with subtle optical dispersion)
+          // LAYER 4: Viewing-Angle-Reactive Internal Optical Ghosts along the true optical axis
           vec2 axisVec = vec2(0.5) - uSunUv;
-          float ghostFade = smoothstep(0.03, 0.24, offAxis) * smoothstep(1.32, 0.85, offAxis)
-                          * (0.40 + uFirstLight * 0.60);
+          float ghostFade = smoothstep(0.03, 0.22, offAxis) * smoothstep(1.36, 0.85, offAxis)
+                          * (0.55 + uFirstLight * 0.45);
           if (ghostFade > 0.01) {
-            vec2 dispAxis = normalize(axisVec + vec2(1e-5)) * 0.0055 * offAxis;
+            vec2 dispAxis = normalize(axisVec + vec2(1e-5)) * 0.0058 * offAxis;
 
             // Ghost 1: subtle warm-champagne bokeh between Sun & optical center
             vec2 g1Pos = uSunUv + axisVec * 0.58;
-            float g1 = cinemaGhost(vUv, g1Pos, 0.052 * sizeK, uAspect, 0.18);
-            col += vec3(1.00, 0.80, 0.50) * g1 * 0.048 * ghostFade;
+            float g1 = cinemaGhost(vUv, g1Pos, 0.056 * sizeK, uAspect, 0.20);
+            col += vec3(1.00, 0.82, 0.52) * g1 * 0.068 * ghostFade;
 
             // Ghost 2: delicate chromatic-dispersed anti-reflective coating ring across center
             vec2 g2Pos = uSunUv + axisVec * 1.36;
-            float g2R = cinemaGhost(vUv, g2Pos + dispAxis, 0.082 * sizeK, uAspect, 0.30);
-            float g2G = cinemaGhost(vUv, g2Pos, 0.080 * sizeK, uAspect, 0.28);
-            float g2B = cinemaGhost(vUv, g2Pos - dispAxis, 0.078 * sizeK, uAspect, 0.32);
-            col += vec3(g2R * 0.44, g2G * 0.66, g2B * 0.96) * 0.046 * ghostFade;
+            float g2R = cinemaGhost(vUv, g2Pos + dispAxis, 0.086 * sizeK, uAspect, 0.30);
+            float g2G = cinemaGhost(vUv, g2Pos, 0.084 * sizeK, uAspect, 0.28);
+            float g2B = cinemaGhost(vUv, g2Pos - dispAxis, 0.082 * sizeK, uAspect, 0.32);
+            col += vec3(g2R * 0.46, g2G * 0.68, g2B * 0.98) * 0.064 * ghostFade;
 
-            // Ghost 3: tiny warm optical glint on opposite quadrant
+            // Ghost 3: warm optical pinpoint reflection on opposite quadrant
             vec2 g3Pos = uSunUv + axisVec * 1.84;
-            float g3 = cinemaGhost(vUv, g3Pos, 0.024 * sizeK, uAspect, 0.12);
-            col += vec3(1.00, 0.88, 0.68) * g3 * 0.062 * ghostFade;
+            float g3 = cinemaGhost(vUv, g3Pos, 0.026 * sizeK, uAspect, 0.14);
+            col += vec3(1.00, 0.90, 0.72) * g3 * 0.082 * ghostFade;
           }
 
           col *= uIntensity;
-          // Filmic shoulder preserves warm-gold core & prevents harsh clipping
-          col = col / (vec3(1.0) + col * 0.46);
+          // Filmic shoulder preserves incandescent white-gold brilliance without harsh digital clipping
+          col = col / (vec3(1.0) + col * 0.32);
           float alpha = clamp(max(col.r, max(col.g, col.b)), 0.0, 1.0);
           if (alpha < 0.001) discard;
           gl_FragColor = vec4(col, alpha);
@@ -184,46 +183,53 @@ export class SolarLensFlare {
     this.projVec.copy(visibleSunPosInCameraFrame).project(camera);
 
     const inFront = this.projVec.z >= -1.0 && this.projVec.z <= 1.0;
-    const rawUvX = this.projVec.x * 0.5 + 0.5;
-    const rawUvY = this.projVec.y * 0.5 + 0.5;
+    const rawUvX = THREE.MathUtils.clamp(this.projVec.x * 0.5 + 0.5, -0.5, 1.5);
+    const rawUvY = THREE.MathUtils.clamp(this.projVec.y * 0.5 + 0.5, -0.5, 1.5);
 
-    // Smoothly track the visible crescent centroid UV so micro-steps never jitter
-    if (!this.uvInitialized || sunVisibility <= 0.002) {
+    // Strictly zero when occluded behind any planet or moon or behind camera!
+    const visActive = inFront && sunVisibility > 0.0015 ? sunVisibility : 0.0;
+
+    // Frame-rate-independent exponential tracking of the C-infinity analytical crescent UV!
+    // Exact snap when hidden or initialized; silky continuous tracking while visible in front of camera.
+    if (!inFront) {
+      this.uvInitialized = false;
+    } else if (!this.uvInitialized || visActive <= 0.0015) {
       this.smoothedUv.set(rawUvX, rawUvY);
       this.uvInitialized = true;
     } else {
-      const uvRate = Math.min(1, dt * 18.0);
-      this.smoothedUv.x += (rawUvX - this.smoothedUv.x) * uvRate;
-      this.smoothedUv.y += (rawUvY - this.smoothedUv.y) * uvRate;
+      const uvAlpha = 1.0 - Math.exp(-26.0 * Math.max(0.001, dt));
+      this.smoothedUv.x += (rawUvX - this.smoothedUv.x) * uvAlpha;
+      this.smoothedUv.y += (rawUvY - this.smoothedUv.y) * uvAlpha;
     }
 
     // Attenuate cleanly when Sun moves outside viewport margin
     const marginDist = Math.max(Math.abs(this.projVec.x) - 1.0, Math.abs(this.projVec.y) - 1.0);
-    const screenFade = inFront ? 1.0 - THREE.MathUtils.smoothstep(marginDist, 0.0, 0.32) : 0.0;
+    const screenFade = inFront ? 1.0 - THREE.MathUtils.smoothstep(marginDist, 0.0, 0.34) : 0.0;
 
-    // Strictly zero when occluded behind any planet or moon!
-    const visActive = sunVisibility > 0.002 ? sunVisibility : 0.0;
     const distToSun = Math.max(1.0, camera.position.distanceTo(visibleSunPosInCameraFrame));
     const distanceFactor = THREE.MathUtils.clamp(
-      1.04 - THREE.MathUtils.smoothstep(distToSun, 120, 420) * 0.36,
-      0.62,
-      1.04,
+      1.08 - THREE.MathUtils.smoothstep(distToSun, 130, 440) * 0.34,
+      0.70,
+      1.08,
     );
 
     const targetIntensity =
       visActive > 0
-        ? Math.pow(visActive, 0.68) * screenFade * distanceFactor * 0.88
+        ? Math.pow(visActive, 0.60) * screenFade * distanceFactor * 1.24
         : 0.0;
 
-    // Immediate clean shutoff on occlusion; silky optical rise on emergence
-    const rate = targetIntensity < this.smoothedIntensity ? 18.0 : 9.0;
-    this.smoothedIntensity += (targetIntensity - this.smoothedIntensity) * Math.min(1, dt * rate);
-    if (visActive <= 0.002 && this.smoothedIntensity < 0.01) {
+    // Frame-rate-independent exponential smoothing: immediate clean shutoff on occlusion (zero residual glow!),
+    // silky luminous rise on sunrise emergence (zero frame-to-frame steps!).
+    if (visActive <= 0.0015) {
       this.smoothedIntensity = 0;
+    } else {
+      const smoothK = targetIntensity < this.smoothedIntensity ? 24.0 : 12.0;
+      const intAlpha = 1.0 - Math.exp(-smoothK * Math.max(0.001, dt));
+      this.smoothedIntensity += (targetIntensity - this.smoothedIntensity) * intAlpha;
     }
 
-    // First-Light emergence peak (brief, delicate optical flourish right around vis = 0.04..0.48)
-    const firstLightPeak = Math.sin(THREE.MathUtils.clamp(visActive * 2.05, 0, 1) * Math.PI);
+    // Smooth, gentle First-Light bloom curve (vis = 0.02..0.55) with zero sharp peak bounce
+    const firstLightPeak = Math.sin(THREE.MathUtils.clamp(visActive * 1.85, 0, 1) * Math.PI);
 
     this.material.uniforms.uSunUv.value.copy(this.smoothedUv);
     this.material.uniforms.uAspect.value = camera.aspect;
@@ -232,7 +238,7 @@ export class SolarLensFlare {
     this.material.uniforms.uFirstLight.value = firstLightPeak * firstLightPeak;
     this.material.uniforms.uCrescent.value = crescentTightness;
     this.material.uniforms.uTime.value = elapsedSec;
-    this.quad.visible = this.smoothedIntensity > 0.001;
+    this.quad.visible = visActive > 0.0015 && this.smoothedIntensity > 0.001;
   }
 
   public getFlareScreenUv(): { x: number; y: number } {

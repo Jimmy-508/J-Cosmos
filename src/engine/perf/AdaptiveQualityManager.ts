@@ -26,7 +26,9 @@ export interface PerfMetricsSnapshot {
   avgFps: number;
   onePctLowFps: number;
   p95FrameMs: number;
+  p99FrameMs: number;
   avgFrameMs: number;
+  longFrameCount: number;
   resolutionScale: number;
   effectivePixelRatio: number;
   resolvedQuality: ResolvedQuality;
@@ -119,7 +121,9 @@ export class AdaptiveQualityManager {
   private cachedAvgFps = 60;
   private cachedOnePctLow = 60;
   private cachedP95Ms = 16.6;
+  private cachedP99Ms = 16.6;
   private cachedAvgMs = 16.6;
+  private longFrameCount = 0;
 
   constructor(initialTier: QualityTier, fpsLimit: FpsLimit) {
     this.isMobile = isLikelyMobileDevice();
@@ -171,7 +175,9 @@ export class AdaptiveQualityManager {
       avgFps: Math.round(this.cachedAvgFps),
       onePctLowFps: Math.round(this.cachedOnePctLow),
       p95FrameMs: Number(this.cachedP95Ms.toFixed(1)),
+      p99FrameMs: Number(this.cachedP99Ms.toFixed(1)),
       avgFrameMs: Number(this.cachedAvgMs.toFixed(1)),
+      longFrameCount: this.longFrameCount,
       resolutionScale: Number(this.resolutionScale.toFixed(2)),
       effectivePixelRatio: Number(this.getEffectivePixelRatio().toFixed(2)),
       resolvedQuality: this.resolvedQuality,
@@ -181,9 +187,12 @@ export class AdaptiveQualityManager {
   /**
    * Records a real frame duration (ms). Returns `true` ONLY when resolutionScale or resolvedQuality
    * changed and the renderer should apply the updated profile!
+   * When `allowAdaptation` is false (e.g. during a sunrise climax), metrics continue recording
+   * while quality/resolution switches are safely deferred to prevent mid-scene stutter or flicker!
    */
-  public recordFrame(frameMs: number, nowPerfMs: number): boolean {
+  public recordFrame(frameMs: number, nowPerfMs: number, allowAdaptation = true): boolean {
     if (frameMs <= 0 || frameMs > 1000) return false;
+    if (frameMs > 33.4) this.longFrameCount++;
     this.ringBuffer[this.ringIndex] = frameMs;
     this.ringIndex = (this.ringIndex + 1) % this.ringBuffer.length;
     if (this.ringCount < this.ringBuffer.length) this.ringCount++;
@@ -201,6 +210,7 @@ export class AdaptiveQualityManager {
       this.cachedAvgMs = sum / this.ringCount;
       this.cachedAvgFps = Math.min(120, 1000 / Math.max(1, this.cachedAvgMs));
       this.cachedP95Ms = sub[Math.min(this.ringCount - 1, Math.floor(this.ringCount * 0.95))];
+      this.cachedP99Ms = sub[Math.min(this.ringCount - 1, Math.floor(this.ringCount * 0.99))];
       const worstCount = Math.max(1, Math.ceil(this.ringCount * 0.02));
       let worstSum = 0;
       for (let i = this.ringCount - worstCount; i < this.ringCount; i++) {
@@ -209,9 +219,9 @@ export class AdaptiveQualityManager {
       this.cachedOnePctLow = Math.min(120, 1000 / Math.max(1, worstSum / worstCount));
     }
 
-    // Only adapt dynamically in 'auto' mode, with strict 4.5s cooldown & 2-window hysteresis (zero flicker!)
-    if (this.qualityTier !== 'auto' || this.ringCount < 30) return false;
-    if (nowPerfMs - this.lastAdjustPerfMs < 4500) return false;
+    // Only adapt dynamically in 'auto' mode when not in a protected climax, with strict 5.0s cooldown & 2-window hysteresis!
+    if (!allowAdaptation || this.qualityTier !== 'auto' || this.ringCount < 30) return false;
+    if (nowPerfMs - this.lastAdjustPerfMs < 5000) return false;
     this.lastAdjustPerfMs = nowPerfMs;
 
     const targetMs = this.fpsLimit === 30 ? 33.3 : 16.67;

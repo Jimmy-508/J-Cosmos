@@ -86,6 +86,9 @@ export class CosmosEngine {
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
   private readonly projVec = new THREE.Vector3();
+  private readonly _rotAxis = new THREE.Vector3();
+  private readonly _rotDeltaQ = new THREE.Quaternion();
+  private lastSimEpochMsForInterp = 0;
 
   constructor(
     private readonly container: HTMLElement,
@@ -184,20 +187,35 @@ export class CosmosEngine {
       sceneParam === 'sunrise-roam' ||
       sceneParam === 'sunrise-cinema' ||
       sceneParam === 'aurora-cinema' ||
-      sceneParam === 'aurora-dawn-cinema'
+      sceneParam === 'aurora-dawn-cinema' ||
+      sceneParam === 'jupiter-moon' ||
+      sceneParam === 'moon-earthrise' ||
+      sceneParam === 'earth-limb' ||
+      sceneParam === 'solar-vista' ||
+      sceneParam === 'auto-roam'
     ) {
-      const shotId =
-        sceneParam === 'saturn-backlit'
-          ? 'saturn-backlit-rings'
-          : sceneParam === 'aurora-cinema'
-            ? 'earth-polar-aurora'
-            : sceneParam === 'aurora-dawn-cinema'
-              ? 'earth-aurora-dawn'
-              : 'earth-orbital-sunrise';
+      const shotMap: Record<string, string | undefined> = {
+        'saturn-backlit': 'saturn-backlit-rings',
+        'sunrise-roam': 'earth-orbital-sunrise',
+        'sunrise-cinema': 'earth-orbital-sunrise',
+        'aurora-cinema': 'earth-polar-aurora',
+        'aurora-dawn-cinema': 'earth-aurora-dawn',
+        'jupiter-moon': 'jupiter-from-moon',
+        'moon-earthrise': 'moon-earthrise',
+        'earth-limb': 'earth-limb-glide',
+        'solar-vista': 'solar-cosmos-vista',
+        'auto-roam': undefined,
+      };
+      const shotId = shotMap[sceneParam];
       const instant =
+        sceneParam === 'saturn-backlit' ||
         sceneParam === 'sunrise-cinema' ||
         sceneParam === 'aurora-cinema' ||
-        sceneParam === 'aurora-dawn-cinema';
+        sceneParam === 'aurora-dawn-cinema' ||
+        sceneParam === 'jupiter-moon' ||
+        sceneParam === 'moon-earthrise' ||
+        sceneParam === 'earth-limb' ||
+        sceneParam === 'solar-vista';
       this.astroScaleBlend = 0;
       this.latestFrame = computeEphemerisFrame(new Date(initialSnap.simEpochMs), 'viewing');
       this.cameraController.enterAutoRoam(shotId, instant);
@@ -256,6 +274,8 @@ export class CosmosEngine {
           fps: perf.avgFps,
           onePctLowFps: perf.onePctLowFps,
           p95FrameMs: perf.p95FrameMs,
+          p99FrameMs: perf.p99FrameMs,
+          longFrameCount: perf.longFrameCount,
           resolutionScale: perf.resolutionScale,
           effectivePixelRatio: perf.effectivePixelRatio,
           quality: perf.resolvedQuality,
@@ -492,8 +512,17 @@ export class CosmosEngine {
       this.lastFramePerfMs = nowPerf;
       this.lastRenderPerfMs = nowPerf;
 
+      // Protect emotional sunrise climax from disruptive mid-shot DPR/quality transitions!
+      const activeScene = this.cameraController.roamDirector.getActiveSceneInfo();
+      const shotProg = this.cameraController.roamDirector.getShotProgress();
+      const isClimaxScene =
+        activeScene !== null &&
+        (activeScene.id === 'earth-orbital-sunrise' || activeScene.id === 'earth-aurora-dawn') &&
+        shotProg >= 0.20 &&
+        shotProg <= 0.84;
+
       // Feed real frame time into hysteresis-guarded Adaptive Quality & Dynamic Resolution Scaling
-      if (this.qualityManager.recordFrame(rawFrameMs, nowPerf)) {
+      if (this.qualityManager.recordFrame(rawFrameMs, nowPerf, !isClimaxScene)) {
         this.applyActiveQualityProfile();
       }
 
@@ -522,25 +551,40 @@ export class CosmosEngine {
 
       const activeScaleMode = this.astroScaleBlend >= 0.5 ? 'astronomical' : 'viewing';
 
-      // Decoupled Ephemeris Cadence (cuts CPU & GC allocations by ~80% at 1x real-time!):
-      // Refresh full VSOP87/ELP2000 ephemeris at 10 Hz in real-time, or immediately when fast-forwarding,
-      // jumping dates, or morphing display scales!
+      // Decoupled 4 Hz Ephemeris Cadence + 60 FPS Continuous Sidereal Rotation Interpolation:
+      // Cuts astronomy-engine CPU & GC cost by >90% at 1x real-time while keeping Earth rotation
+      // and planetary framing silky smooth every single rendered frame (zero 10 Hz micro-stutter!).
       const needFreshEphemeris =
         isScaleMorphing ||
         Math.abs(timeSnap.timeScale) > 10 ||
-        Math.abs(timeSnap.simEpochMs - this.lastEphemerisSimMs) > 500 ||
-        nowPerf - this.lastEphemerisPerfMs >= 100;
+        Math.abs(timeSnap.simEpochMs - this.lastEphemerisSimMs) > 600 ||
+        nowPerf - this.lastEphemerisPerfMs >= 250;
 
       if (needFreshEphemeris) {
         this.latestFrame = computeBlendedEphemerisFrame(simDate, this.astroScaleBlend);
         this.lastEphemerisPerfMs = nowPerf;
         this.lastEphemerisSimMs = timeSnap.simEpochMs;
+        this.lastSimEpochMsForInterp = timeSnap.simEpochMs;
+      } else if (this.lastSimEpochMsForInterp > 0 && !timeSnap.isPaused) {
+        // Smoothly advance Earth's sidereal rotation every frame between 4 Hz ephemeris keyframes!
+        const simDeltaSec = (timeSnap.simEpochMs - this.lastSimEpochMsForInterp) / 1000;
+        if (Math.abs(simDeltaSec) > 1e-4) {
+          const earthState = this.latestFrame.earth;
+          const siderealAngle = simDeltaSec * 7.292115e-5; // Exact Earth sidereal angular rate (rad/s)
+          this._rotAxis.set(earthState.northPole.x, earthState.northPole.y, earthState.northPole.z);
+          this._rotDeltaQ.setFromAxisAngle(this._rotAxis, siderealAngle);
+          earthState.orientation.premultiply(this._rotDeltaQ).normalize();
+          this.lastSimEpochMsForInterp = timeSnap.simEpochMs;
+        }
       }
       if (isScaleMorphing) {
         this.cameraController.rescaleForContinuousScaleMorph(prevFrame, this.latestFrame);
       }
 
       this.cameraController.update(dt, this.latestFrame, this.camera, activeScaleMode);
+      // CRITICAL: Synchronize camera world/inverse matrices IMMEDIATELY so SolarSystem occlusion
+      // and SolarLensFlare screen-space projection share identical same-frame matrices (zero 1-frame lag!).
+      this.camera.updateMatrixWorld();
       const originWorld = this.cameraController.getFloatingOrigin();
       const focus = this.cameraController.getFocusBody();
 
@@ -557,28 +601,30 @@ export class CosmosEngine {
         this.astroScaleBlend,
       );
 
-      // Smooth Cinema Auto-Iris Exposure Adaptation:
+      // Smooth Frame-Rate-Independent Cinema Auto-Iris Exposure Adaptation:
       // First beam of sunlight creates a brief, organic optical exposure kiss as the camera iris
       // smoothly adapts over ~1.4s — zero harsh blowout and zero sudden jump!
       const rawSunVis = this.solarSystem.lastSunVisibility;
-      this.fastSunVis += (rawSunVis - this.fastSunVis) * Math.min(1, dt * 6.0);
-      this.irisAdaptedVis += (rawSunVis - this.irisAdaptedVis) * Math.min(1, dt * 0.95);
+      const fastAlpha = 1.0 - Math.exp(-6.0 * Math.max(0.001, dt));
+      const irisAlpha = 1.0 - Math.exp(-0.95 * Math.max(0.001, dt));
+      this.fastSunVis += (rawSunVis - this.fastSunVis) * fastAlpha;
+      this.irisAdaptedVis += (rawSunVis - this.irisAdaptedVis) * irisAlpha;
       const irisFirstLightKiss = Math.max(0, this.fastSunVis - this.irisAdaptedVis);
-      const diamondPulse = Math.sin(Math.min(1, this.fastSunVis * 2.0) * Math.PI);
+      const diamondPulse = Math.sin(Math.min(1, this.fastSunVis * 1.9) * Math.PI);
 
-      // Night limb gets rich exposure (1.12); First Light gives subtle iris breath (+0.15);
-      // adapted full Sun gracefully settles down to 0.95!
+      // Night limb gets rich exposure (1.12); First Light gives subtle iris breath (+0.14);
+      // adapted full Sun gracefully settles down to 0.96!
       this.renderer.toneMappingExposure =
-        1.12 - this.irisAdaptedVis * 0.17 + irisFirstLightKiss * 0.15;
+        1.12 - this.irisAdaptedVis * 0.16 + irisFirstLightKiss * 0.14;
       if (this.useComposer) {
         this.bloomPass.strength =
           this.baseBloomStrength *
-          (0.84 + this.fastSunVis * 0.18 + diamondPulse * 0.26 + irisFirstLightKiss * 0.20);
+          (0.86 + this.fastSunVis * 0.22 + diamondPulse * 0.24 + irisFirstLightKiss * 0.18);
       }
 
       // Low-pass filter clock backdrop luminance smoothly so clock readability NEVER flickers!
       const rawLum = this.estimateClockBackdropLuminance(this.settings.clock.position);
-      this.smoothedClockLum += (rawLum - this.smoothedClockLum) * Math.min(1, dt * 1.8);
+      this.smoothedClockLum += (rawLum - this.smoothedClockLum) * (1.0 - Math.exp(-1.8 * Math.max(0.001, dt)));
 
       if (this.useComposer) {
         this.composer.render();

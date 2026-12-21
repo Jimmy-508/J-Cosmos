@@ -22,6 +22,7 @@ export interface CinematicShotSpec {
   titleZh: string;
   subtitleZh: string;
   focusBody: BodyId | 'solar-system' | 'deep-space';
+  category: 'earth' | 'planetary' | 'overview';
   isEarthHero: boolean;
   isIntimateCloseup?: boolean;
   durationSec: number;
@@ -228,25 +229,25 @@ export function evaluateEarthSunrisePose(
   const distEarthSun = Math.max(10, len(sub(frame.sun.worldPos, frame.earth.worldPos)));
   const sunParallax = Math.atan((baseDist * b.r * Math.sin(phiLimb)) / distEarthSun);
 
-  // 4-Beat Dawn Emergence Arc (relative to Earth's exact geometric limb):
-  //   0.00 -> 0.24: Sun 100% occluded behind curved limb (-0.115 -> -0.025 rad); pre-dawn glow builds!
-  //   0.24 -> 0.48: Slow, dramatic First Light / Limb Kiss (-0.025 -> +0.016 rad); diamond ring & anamorphic streak!
-  //   0.48 -> 0.74: Full smooth emergence (+0.016 -> +0.056 rad); golden Sun separates cleanly from sapphire limb!
-  //   0.74 -> 1.00: Meditative hold (+0.056 -> +0.068 rad); tranquil lingering at the peak photographic moment!
+  // 5-Stage Dawn Emergence Arc (relative to Earth's exact geometric limb):
+  //   0.00 -> 0.20: Pre-dawn night cities & sapphire limb (-0.110 -> -0.028 rad); Sun 100% occluded!
+  //   0.20 -> 0.34: Amber-gold dawn arc ignites along the curved edge (-0.028 -> -0.004 rad)
+  //   0.34 -> 0.54: First Light diamond-ring emergence (-0.004 -> +0.022 rad); optical flare blooms!
+  //   0.54 -> 0.78: Full radiant Sun rises above glowing atmosphere & clouds (+0.022 -> +0.056 rad)
+  //   0.78 -> 1.00: Lingering meditative afterglow (+0.056 -> +0.068 rad); unhurried hold at peak!
   let limbOffset: number;
-  if (u < 0.24) {
-    const p = smootherstep01(u / 0.24);
-    limbOffset = lerp(-0.115, -0.025, p);
-  } else if (u < 0.48) {
-    const p = (u - 0.24) / 0.24;
+  if (u < 0.20) {
+    limbOffset = lerp(-0.110, -0.028, smootherstep01(u / 0.20));
+  } else if (u < 0.34) {
+    limbOffset = lerp(-0.028, -0.004, smootherstep01((u - 0.20) / 0.14));
+  } else if (u < 0.54) {
+    const p = (u - 0.34) / 0.20;
     const smoothP = 0.35 * p + 0.65 * smootherstep01(p);
-    limbOffset = lerp(-0.025, 0.016, smoothP);
-  } else if (u < 0.74) {
-    const p = smootherstep01((u - 0.48) / 0.26);
-    limbOffset = lerp(0.016, 0.056, p);
+    limbOffset = lerp(-0.004, 0.022, smoothP);
+  } else if (u < 0.78) {
+    limbOffset = lerp(0.022, 0.056, smootherstep01((u - 0.54) / 0.24));
   } else {
-    const p = smootherstep01((u - 0.74) / 0.26);
-    limbOffset = lerp(0.056, 0.068, p);
+    limbOffset = lerp(0.056, 0.068, smootherstep01((u - 0.78) / 0.22));
   }
 
   // Slight orbital plane inclination (~14°) so Earth's glowing arc sweeps diagonally across lower-left
@@ -506,18 +507,20 @@ export function evaluateEarthAuroraDawnPose(
 }
 
 // =========================================================================
-// 3. COMPLETE CINEMATIC SHOT REPERTOIRE (11 AUTHORED FILM SCENES)
+// 3. COMPLETE CINEMATIC SHOT REPERTOIRE (14 AUTHORED FILM SCENES)
+//    Roam pacing: ~50% Earth & LEO / ~40% Planets & Moons / ~10% Solar Overview
 // =========================================================================
 const CINEMATIC_SHOTS: CinematicShotSpec[] = [
-  // ===================== EARTH PROTAGONIST SCENES (~60% WEIGHT) =====================
+  // ===================== EARTH & LEO PROTAGONIST SCENES (~50% WEIGHT) =====================
   {
     id: 'earth-orbital-sunrise',
     titleZh: '地球日出邊緣',
     subtitleZh: '低軌偏心構圖 · 暖陽與湛藍大氣層交會',
     focusBody: 'earth',
+    category: 'earth',
     isEarthHero: true,
     isIntimateCloseup: true,
-    durationSec: 48,
+    durationSec: 52,
     transitionSec: 5.5,
     desktopFov: 38,
     portraitFov: 47,
@@ -530,9 +533,10 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
     titleZh: '極光晨曦',
     subtitleZh: '極地低軌斜視 · 翠綠極光、深藍大氣與金橙日出',
     focusBody: 'earth',
+    category: 'earth',
     isEarthHero: true,
     isIntimateCloseup: true,
-    durationSec: 50,
+    durationSec: 52,
     transitionSec: 5.8,
     desktopFov: 39,
     portraitFov: 47,
@@ -545,9 +549,10 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
     titleZh: '極光光幕側影',
     subtitleZh: '低角度切線視角 · 沿極光環緩慢掠行',
     focusBody: 'earth',
+    category: 'earth',
     isEarthHero: true,
     isIntimateCloseup: true,
-    durationSec: 36,
+    durationSec: 38,
     transitionSec: 5.8,
     desktopFov: 38,
     portraitFov: 46,
@@ -560,25 +565,26 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
     titleZh: '大氣層弧線掠影',
     subtitleZh: '低軌切線飛行 · 雲海與湛藍光暈',
     focusBody: 'earth',
+    category: 'earth',
     isEarthHero: true,
     isIntimateCloseup: true,
     durationSec: 28,
     transitionSec: 5.8,
     desktopFov: 40,
-    portraitFov: 48,
+    portraitFov: 47,
     evaluate(frame, t, _scale, aspect) {
       const b = bodySunBasis(frame, 'earth');
       const isPortrait = aspect < 0.85;
-      const fov = isPortrait ? 48 : 40;
+      const fov = isPortrait ? 47 : 40;
 
-      // Low orbital flyby skimming tangentially over sunlit clouds toward the twilight limb
-      const distMult = (isPortrait ? 1.88 : 1.68) + Math.sin(t * Math.PI) * 0.14;
-      const az = 0.62 + t * 0.76;
-      const elev = 0.36 - t * 0.24;
+      // Low orbital flyby skimming tangentially over sunlit blue oceans & clouds toward the glowing Rayleigh limb
+      const distMult = (isPortrait ? 2.12 : 1.82) + Math.sin(t * Math.PI) * 0.14;
+      const az = 0.36 + t * 0.64;
+      const elev = 0.30 - t * 0.16;
       const cam = orbitalPoint(b, distMult, az, elev);
 
-      // Focus ahead along the glowing atmospheric limb rather than Earth's center
-      const aheadLimb = orbitalPoint(b, 1.03, az + 0.56, elev - 0.14);
+      // Focus ahead along the vibrant sunlit cerulean limb rather than Earth's center
+      const aheadLimb = orbitalPoint(b, 1.02, az + 0.48, elev - 0.10);
       const localUp = norm(sub(cam, b.pos));
       const target = aimWithScreenOffset(
         cam,
@@ -586,8 +592,8 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
         localUp,
         fov,
         aspect,
-        isPortrait ? 0.0 : -0.08,
-        isPortrait ? 0.15 : 0.09,
+        isPortrait ? 0.0 : -0.07,
+        isPortrait ? 0.14 : 0.08,
       );
       return { cam, target, fov, up: localUp };
     },
@@ -597,24 +603,25 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
     titleZh: '夜色微光巡航',
     subtitleZh: '暗面城市星火 · 遠處黎明邊界',
     focusBody: 'earth',
+    category: 'earth',
     isEarthHero: true,
     durationSec: 28,
     transitionSec: 6.0,
     desktopFov: 39,
-    portraitFov: 48,
+    portraitFov: 47,
     evaluate(frame, t, _scale, aspect, seed) {
       const b = bodySunBasis(frame, 'earth');
       const isPortrait = aspect < 0.85;
-      const fov = isPortrait ? 48 : 39;
+      const fov = isPortrait ? 47 : 39;
       const dirSign = seed > 0.5 ? 1 : -1;
 
-      const distMult = (isPortrait ? 2.55 : 2.28) - Math.sin(t * Math.PI) * 0.20;
-      const az = dirSign * (1.88 - t * 0.58);
-      const elev = 0.20 - t * 0.22;
+      const distMult = (isPortrait ? 2.68 : 2.32) - Math.sin(t * Math.PI) * 0.18;
+      const az = dirSign * (1.84 - t * 0.52);
+      const elev = 0.20 - t * 0.20;
       const cam = orbitalPoint(b, distMult, az, elev);
 
-      // Frame off-center night hemisphere with twilight limb glimmering along one edge
-      const limbFocus = orbitalPoint(b, 0.88, dirSign * (1.28 - t * 0.24), 0.04);
+      // Frame off-center night hemisphere with twilight sapphire limb glimmering cleanly along one edge
+      const limbFocus = orbitalPoint(b, 0.86, dirSign * (1.28 - t * 0.22), 0.04);
       const target = aimWithScreenOffset(
         cam,
         limbFocus,
@@ -632,24 +639,23 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
     titleZh: '由蔚藍退向星海',
     subtitleZh: '緩慢拉遠變焦 · 融入深空銀河',
     focusBody: 'earth',
+    category: 'earth',
     isEarthHero: true,
     durationSec: 28,
     transitionSec: 6.0,
     desktopFov: 42,
-    portraitFov: 49,
+    portraitFov: 48,
     evaluate(frame, t, _scale, aspect) {
       const b = bodySunBasis(frame, 'earth');
       const isPortrait = aspect < 0.85;
       const easeOut = 1 - Math.pow(1 - t, 2.2);
-      // Subtle cinema dolly-zoom breath: begins intimate telephoto, widens gently into cosmos
       const fov = lerp(isPortrait ? 44 : 36, isPortrait ? 50 : 45, easeOut);
 
-      const distMult = (isPortrait ? 2.35 + easeOut * 2.95 : 1.98 + easeOut * 3.10);
-      const az = 0.54 + t * 0.56;
-      const elev = 0.14 + t * 0.18;
+      const distMult = isPortrait ? 2.45 + easeOut * 2.85 : 2.02 + easeOut * 3.00;
+      const az = 0.50 + t * 0.52;
+      const elev = 0.14 + t * 0.16;
       const cam = orbitalPoint(b, distMult, az, elev);
 
-      // Earth drifts gracefully off-center toward lower-left as deep cosmic negative space opens up
       const target = aimWithScreenOffset(
         cam,
         b.pos,
@@ -663,15 +669,16 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
     },
   },
 
-  // ===================== EXTENDED SOLAR SYSTEM SCENES (~40% WEIGHT) =====================
+  // ===================== PLANETS & MOONS SCENES (~40% WEIGHT) =====================
   {
     id: 'moon-earthrise',
     titleZh: '月面地出',
-    subtitleZh: '低空月球前景 · 遠望深空中的蔚藍地球',
+    subtitleZh: '向陽隕石坑前景 · 遠望深空中的蔚藍地球',
     focusBody: 'moon',
+    category: 'planetary',
     isEarthHero: false,
     durationSec: 30,
-    transitionSec: 6.2,
+    transitionSec: 6.0,
     desktopFov: 36,
     portraitFov: 44,
     evaluate(frame, t, _scale, aspect) {
@@ -680,32 +687,45 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
       const isPortrait = aspect < 0.85;
       const fov = isPortrait ? 44 : 36;
 
+      // Exact Moon -> Earth sightline
       const moonToEarth = norm(sub(earth.worldPos, moon.worldPos));
-      const up = moon.northPole;
+      const sunDir = norm(moon.trueSunDir);
+
+      // Build camera-up orthogonal to moonToEarth, biased toward the SUNLIT side of the Moon
+      // so the foreground lunar horizon shows crisp sunlit crater rims instead of a dark black blob!
+      let rawUp = sub(sunDir, scale(moonToEarth, dot(sunDir, moonToEarth)));
+      if (len(rawUp) < 0.18) {
+        rawUp = sub(moon.northPole, scale(moonToEarth, dot(moon.northPole, moonToEarth)));
+      }
+      const up = norm(rawUp);
       const side = norm(cross(moonToEarth, up));
 
-      // Low Apollo-8 style orbital skim just above lunar horizon, framing craters in foreground + Earth rising beyond
-      const back = (isPortrait ? 2.65 : 2.35) - t * 0.32;
-      const lateral = (0.96 + t * 0.44) * moon.worldRadius;
-      const lift = (0.38 - t * 0.12) * moon.worldRadius;
+      // Apollo-8 orbital vantage CLEAR ABOVE the lunar horizon:
+      // Moon fills ONLY the lower ~28% foreground; Earth shines 100% unobstructed in the upper sky!
+      const back = (isPortrait ? 3.55 : 2.95) - t * 0.34;
+      const lift = (isPortrait ? 1.54 : 1.34) - t * 0.08;
+      const lateral = (0.28 + t * 0.42) * moon.worldRadius;
       const cam = add(
         moon.worldPos,
-        add(add(scale(moonToEarth, -back * moon.worldRadius), scale(side, lateral)), scale(up, lift)),
+        add(
+          add(scale(moonToEarth, -back * moon.worldRadius), scale(up, lift * moon.worldRadius)),
+          scale(side, lateral),
+        ),
       );
 
-      // Focus shifts gently from lunar limb toward distant Earth
-      const lunarLimb = add(moon.worldPos, add(scale(side, moon.worldRadius * 0.55), scale(up, moon.worldRadius * 0.35)));
-      const anchor = lerpVec(lunarLimb, earth.worldPos, 0.35 + t * 0.32);
+      // Anchor just above the sunlit lunar horizon directly beneath Earth so BOTH craters AND Earth shine cleanly!
+      const lunarHorizonCrest = add(moon.worldPos, scale(up, moon.worldRadius * 1.06));
+      const anchor = lerpVec(lunarHorizonCrest, earth.worldPos, 0.56 + t * 0.20);
       const target = aimWithScreenOffset(
         cam,
         anchor,
         up,
         fov,
         aspect,
-        isPortrait ? 0.0 : 0.06,
-        isPortrait ? 0.10 : 0.03,
+        isPortrait ? 0.0 : 0.05,
+        isPortrait ? 0.06 : 0.02,
       );
-      return { cam, target, fov };
+      return { cam, target, fov, up };
     },
   },
   {
@@ -713,9 +733,10 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
     titleZh: '土星逆光剪影',
     subtitleZh: '前向散射冰環 · 偏心剪影與星體投影',
     focusBody: 'saturn',
+    category: 'planetary',
     isEarthHero: false,
-    durationSec: 32,
-    transitionSec: 6.6,
+    durationSec: 30,
+    transitionSec: 6.4,
     desktopFov: 38,
     portraitFov: 46,
     evaluate(frame, t, _scale, aspect) {
@@ -723,21 +744,20 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
       const isPortrait = aspect < 0.85;
       const fov = isPortrait ? 46 : 38;
 
-      const distMult = (isPortrait ? 5.65 : 4.45) - t * 0.42;
-      const az = Math.PI - 0.38 + t * 0.52;
-      const elev = 0.20 + Math.sin(t * Math.PI) * 0.08;
+      const distMult = (isPortrait ? 5.75 : 4.45) - t * 0.38;
+      const az = Math.PI - 0.42 + t * 0.48;
+      const elev = 0.21 + Math.sin(t * Math.PI) * 0.07;
       const cam = orbitalPoint(b, distMult, az, elev);
 
-      // Aim along the luminous sunlit ring wing rather than dead-center on Saturn's sphere
-      const ringFocus = add(b.pos, scale(b.right, b.r * 0.55));
+      const ringFocus = add(b.pos, scale(b.right, b.r * 0.45));
       const target = aimWithScreenOffset(
         cam,
         ringFocus,
         b.up,
         fov,
         aspect,
-        isPortrait ? -0.03 : 0.08,
-        isPortrait ? 0.13 : 0.04,
+        isPortrait ? -0.02 : 0.08,
+        isPortrait ? 0.12 : 0.04,
       );
       return { cam, target, fov };
     },
@@ -747,9 +767,10 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
     titleZh: '冰環平面掠影',
     subtitleZh: '貼近卡西尼環縫 · 黃金雲帶橫移',
     focusBody: 'saturn',
+    category: 'planetary',
     isEarthHero: false,
     durationSec: 26,
-    transitionSec: 6.5,
+    transitionSec: 6.2,
     desktopFov: 40,
     portraitFov: 48,
     evaluate(frame, t, _scale, aspect) {
@@ -757,13 +778,12 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
       const isPortrait = aspect < 0.85;
       const fov = isPortrait ? 48 : 40;
 
-      // Low ring-plane glide: rings slice diagonally across the foreground while Saturn's globe sits off-center
-      const distMult = (isPortrait ? 5.15 : 3.95) - Math.sin(t * Math.PI) * 0.48;
-      const az = 0.46 + t * 0.82;
-      const elev = 0.19 - t * 0.11;
+      const distMult = (isPortrait ? 5.25 : 3.95) - Math.sin(t * Math.PI) * 0.42;
+      const az = 0.44 + t * 0.78;
+      const elev = 0.19 - t * 0.10;
       const cam = orbitalPoint(b, distMult, az, elev);
 
-      const ringEdgeFocus = add(b.pos, scale(b.right, b.r * (0.45 - t * 0.25)));
+      const ringEdgeFocus = add(b.pos, scale(b.right, b.r * (0.40 - t * 0.22)));
       const target = aimWithScreenOffset(
         cam,
         ringEdgeFocus,
@@ -779,69 +799,148 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
   {
     id: 'jupiter-from-moon',
     titleZh: '木衛前景望木星',
-    subtitleZh: '衛星前景層次 · 巨行星風暴雲帶',
+    subtitleZh: '向陽衛星前景 · 巨行星風暴雲帶與大紅斑',
     focusBody: 'jupiter',
+    category: 'planetary',
     isEarthHero: false,
     durationSec: 30,
-    transitionSec: 6.2,
-    desktopFov: 37,
-    portraitFov: 45,
-    evaluate(frame, t, _scale, aspect, seed) {
-      const moonId: BodyId = seed > 0.5 ? 'io' : 'europa';
-      const moon = frame[moonId];
+    transitionSec: 6.0,
+    desktopFov: 38,
+    portraitFov: 46,
+    evaluate(frame, t, _scale, aspect) {
       const jup = frame.jupiter;
+      const b = bodySunBasis(frame, 'jupiter');
       const isPortrait = aspect < 0.85;
-      const fov = isPortrait ? 45 : 37;
+      const fov = isPortrait ? 46 : 38;
 
-      const mToJ = norm(sub(jup.worldPos, moon.worldPos));
-      const up = jup.northPole;
-      const side = norm(cross(mToJ, up));
+      // Dynamically choose whichever Galilean moon sits BEST on Jupiter's SUNLIT side!
+      // Eliminates the dark unlit night-side framing bug where Jupiter faded into a black banded screen.
+      const candidates: BodyId[] = ['io', 'europa', 'ganymede', 'callisto'];
+      let bestId: BodyId = 'io';
+      let bestScore = -2;
+      for (const cid of candidates) {
+        const mPos = frame[cid].worldPos;
+        const jToM = norm(sub(mPos, jup.worldPos));
+        const sunAlign = dot(jToM, b.sunDir);
+        const distJ = len(sub(mPos, jup.worldPos)) / Math.max(jup.worldRadius, 0.1);
+        // Prefer moons well-lit (sunAlign > 0.15) and close enough that Jupiter looms majestically behind!
+        const score = sunAlign - Math.abs(distJ - 4.2) * 0.05;
+        if (score > bestScore) {
+          bestScore = score;
+          bestId = cid;
+        }
+      }
 
-      const k = isPortrait ? 1.28 : 1.0;
-      const cam = add(
-        moon.worldPos,
-        add(
-          add(scale(mToJ, -moon.worldRadius * (3.6 - t * 0.55) * k), scale(side, moon.worldRadius * (1.65 + t * 0.85) * k)),
-          scale(up, moon.worldRadius * (0.45 - t * 0.20) * k),
-        ),
-      );
-      const layerFocus = lerpVec(moon.worldPos, jup.worldPos, 0.72 + t * 0.18);
+      const moon = frame[bestId];
+      const jToM = norm(sub(moon.worldPos, jup.worldPos));
+      const bestSunAlign = dot(jToM, b.sunDir);
+
+      if (bestSunAlign > 0.08) {
+        // Moon is on Jupiter's sunlit side! Frame lit foreground moon lower-left + giant lit Jupiter center-right!
+        const mToJ = scale(jToM, -1);
+        const up = jup.northPole;
+        const side = norm(cross(mToJ, up));
+        const k = isPortrait ? 1.88 : 1.15;
+
+        const cam = add(
+          moon.worldPos,
+          add(
+            add(scale(mToJ, -moon.worldRadius * (5.8 - t * 0.55) * k), scale(side, moon.worldRadius * (2.65 + t * 0.55) * k)),
+            scale(up, moon.worldRadius * (0.85 - t * 0.18) * k),
+          ),
+        );
+        // Anchor cleanly on Jupiter's sunlit globe with generous negative space above for the clock!
+        const layerFocus = lerpVec(jup.worldPos, moon.worldPos, isPortrait ? 0.16 : 0.20);
+        const target = aimWithScreenOffset(
+          cam,
+          layerFocus,
+          up,
+          fov,
+          aspect,
+          isPortrait ? 0.0 : 0.06,
+          isPortrait ? 0.15 : 0.04,
+        );
+        return { cam, target, fov };
+      }
+
+      // Rare epoch where all 4 Galilean moons sit behind Jupiter's night shadow:
+      // Graceful sunlit 3/4 oblique flyby showcasing Jupiter's sculpted cloud bands & Great Red Spot!
+      const distMult = (isPortrait ? 3.95 : 2.95) - Math.sin(t * Math.PI) * 0.25;
+      const az = 0.52 + t * 0.62;
+      const elev = 0.14 - t * 0.10;
+      const cam = orbitalPoint(b, distMult, az, elev);
+      const bandFocus = add(b.pos, scale(b.sunDir, b.r * 0.18));
       const target = aimWithScreenOffset(
         cam,
-        layerFocus,
-        up,
+        bandFocus,
+        b.up,
         fov,
         aspect,
-        isPortrait ? 0.0 : 0.08,
-        isPortrait ? 0.11 : 0.04,
+        isPortrait ? 0.0 : 0.10,
+        isPortrait ? 0.12 : 0.04,
       );
       return { cam, target, fov };
     },
   },
   {
-    id: 'mars-venus-vista',
-    titleZh: '赤色暮光與金星眉月',
-    subtitleZh: '偏心光影剪影 · 內太陽系行星巡禮',
+    id: 'mars-twilight-horizon',
+    titleZh: '火星赤沙暮光',
+    subtitleZh: '低角度掠過紅岩地貌 · 稀薄大氣日落餘暉',
     focusBody: 'mars',
+    category: 'planetary',
+    isEarthHero: false,
+    durationSec: 26,
+    transitionSec: 6.0,
+    desktopFov: 38,
+    portraitFov: 46,
+    evaluate(frame, t, _scale, aspect) {
+      const b = bodySunBasis(frame, 'mars');
+      const isPortrait = aspect < 0.85;
+      const fov = isPortrait ? 46 : 38;
+
+      // Low oblique twilight flyby catching sunlit rust ridges and Mars's signature salmon-to-blue dusk rim
+      const distMult = (isPortrait ? 3.25 : 2.38) - t * 0.22;
+      const az = 0.86 + t * 0.56;
+      const elev = 0.16 + Math.sin(t * Math.PI) * 0.10;
+      const cam = orbitalPoint(b, distMult, az, elev);
+
+      const limbFocus = add(b.pos, scale(b.sunDir, b.r * 0.24));
+      const target = aimWithScreenOffset(
+        cam,
+        limbFocus,
+        b.up,
+        fov,
+        aspect,
+        isPortrait ? 0.0 : 0.11,
+        isPortrait ? 0.12 : 0.04,
+      );
+      return { cam, target, fov };
+    },
+  },
+  {
+    id: 'mercury-venus-crescent',
+    titleZh: '水星剪影與金星眉月',
+    subtitleZh: '內行星逆光輪廓 · 柔和雲層散射光暈',
+    focusBody: 'venus',
+    category: 'planetary',
     isEarthHero: false,
     durationSec: 24,
-    transitionSec: 6.5,
+    transitionSec: 6.2,
     desktopFov: 38,
     portraitFov: 46,
     evaluate(frame, t, _scale, aspect, seed) {
-      const targetId: BodyId = seed > 0.5 ? 'mars' : 'venus';
+      const targetId: BodyId = seed > 0.45 ? 'venus' : 'mercury';
       const b = bodySunBasis(frame, targetId);
       const isPortrait = aspect < 0.85;
       const isVenus = targetId === 'venus';
       const fov = isPortrait ? 46 : 38;
 
-      const distMult = (isVenus ? 2.75 : 2.55) * (isPortrait ? 1.48 : 1.0);
-      const az = isVenus ? 2.08 + t * 0.42 : 0.92 + t * 0.54;
-      const elev = isVenus ? -0.05 + t * 0.18 : 0.16 + t * 0.12;
+      const distMult = (isVenus ? 2.75 : 2.55) * (isPortrait ? 1.42 : 1.0);
+      const az = isVenus ? 2.02 + t * 0.42 : 2.12 + t * 0.36;
+      const elev = isVenus ? -0.04 + t * 0.16 : 0.18 - t * 0.14;
       const cam = orbitalPoint(b, distMult, az, elev);
 
-      // Aim toward the glowing crescent/terminator limb rather than dead center
-      const limbFocus = add(b.pos, scale(b.sunDir, b.r * (isVenus ? 0.38 : 0.26)));
+      const limbFocus = add(b.pos, scale(b.sunDir, b.r * (isVenus ? 0.36 : 0.32)));
       const target = aimWithScreenOffset(
         cam,
         limbFocus,
@@ -855,24 +954,100 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
     },
   },
   {
-    id: 'solar-cosmos-vista',
-    titleZh: '深空群星遠景',
-    subtitleZh: '廣角巡航 · 銀河光帶與星際空間層次',
-    focusBody: 'solar-system',
+    id: 'ice-giants-solitude',
+    titleZh: '冰巨星深空孤影',
+    subtitleZh: '遙遠外太陽系 · 冰藍雲霧與無垠星野',
+    focusBody: 'neptune',
+    category: 'planetary',
     isEarthHero: false,
-    durationSec: 15,
+    durationSec: 26,
+    transitionSec: 6.4,
+    desktopFov: 39,
+    portraitFov: 47,
+    evaluate(frame, t, _scale, aspect, seed) {
+      const targetId: BodyId = seed > 0.5 ? 'neptune' : 'uranus';
+      const b = bodySunBasis(frame, targetId);
+      const isPortrait = aspect < 0.85;
+      const fov = isPortrait ? 47 : 39;
+
+      // Wide solitary composition: ice giant nestled off-center surrounded by deep velvety starlight
+      const distMult = (targetId === 'uranus' ? 4.35 : 3.65) * (isPortrait ? 1.38 : 1.0);
+      const az = 0.78 + t * 0.52;
+      const elev = targetId === 'uranus' ? 0.24 - t * 0.12 : 0.12 + t * 0.14;
+      const cam = orbitalPoint(b, distMult, az, elev);
+
+      const target = aimWithScreenOffset(
+        cam,
+        b.pos,
+        b.up,
+        fov,
+        aspect,
+        isPortrait ? -0.04 : 0.16,
+        isPortrait ? 0.14 : 0.06,
+      );
+      return { cam, target, fov };
+    },
+  },
+  {
+    id: 'sun-coronal-majesty',
+    titleZh: '熾陽日冕近景',
+    subtitleZh: '恆星米粒光球 · 日冕電漿與光學耀光',
+    focusBody: 'sun',
+    category: 'planetary',
+    isEarthHero: false,
+    durationSec: 22,
+    transitionSec: 6.2,
+    desktopFov: 38,
+    portraitFov: 46,
+    evaluate(frame, t, _scale, aspect) {
+      const sun = frame.sun;
+      const isPortrait = aspect < 0.85;
+      const fov = isPortrait ? 46 : 38;
+      const dist = sun.worldRadius * (isPortrait ? 4.45 : 3.25) * (1.04 - t * 0.08);
+      const az = 0.45 + t * 0.46;
+      const elev = 0.16 - t * 0.10;
+      const cam: Vec3D = {
+        x: sun.worldPos.x + Math.cos(az) * Math.cos(elev) * dist,
+        y: sun.worldPos.y + Math.sin(elev) * dist,
+        z: sun.worldPos.z + Math.sin(az) * Math.cos(elev) * dist,
+      };
+      const target = aimWithScreenOffset(
+        cam,
+        sun.worldPos,
+        { x: 0, y: 1, z: 0 },
+        fov,
+        aspect,
+        isPortrait ? 0.0 : 0.14,
+        isPortrait ? 0.12 : 0.04,
+      );
+      return { cam, target, fov };
+    },
+  },
+
+  // ===================== SOLAR SYSTEM OVERVIEW (~10% WEIGHT) =====================
+  {
+    id: 'solar-cosmos-vista',
+    titleZh: '內太陽系星海遠景',
+    subtitleZh: '低仰角斜向巡航 · 恆星光芒、內行星與銀河光帶',
+    focusBody: 'solar-system',
+    category: 'overview',
+    isEarthHero: false,
+    durationSec: 13,
     transitionSec: 5.8,
-    desktopFov: 48,
-    portraitFov: 54,
+    desktopFov: 45,
+    portraitFov: 52,
     evaluate(frame, t, scaleMode, aspect) {
       const sun = frame.sun.worldPos;
       const isPortrait = aspect < 0.85;
-      const fov = isPortrait ? 54 : 48;
+      const fov = isPortrait ? 52 : 45;
 
-      const baseR = scaleMode === 'viewing' ? 230 : 54000;
-      const radius = baseR * getAspectDistanceMultiplier(aspect, false) * (0.94 + t * 0.14);
-      const angle = 0.28 + t * 0.44;
-      const elev = 0.36 + Math.sin(t * Math.PI) * 0.12;
+      // Intimate oblique inner-system crane shot instead of a sterile far-away dot-centered map!
+      // Frames the blazing off-center Sun, inner planets, and crisp dark Milky Way depth.
+      const baseR = scaleMode === 'viewing' ? 118 : 22000;
+      const aspectMult = isPortrait ? 1.38 : 1.0;
+      const radius = baseR * aspectMult * (0.94 + t * 0.14);
+      const angle = 0.34 + t * 0.42;
+      const elev = 0.22 + Math.sin(t * Math.PI) * 0.10;
       const cam: Vec3D = {
         x: sun.x + Math.cos(angle) * Math.cos(elev) * radius,
         y: sun.y + Math.sin(elev) * radius,
@@ -884,8 +1059,8 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
         { x: 0, y: 1, z: 0 },
         fov,
         aspect,
-        isPortrait ? 0.0 : 0.08,
-        isPortrait ? 0.10 : 0.03,
+        isPortrait ? -0.06 : -0.15,
+        isPortrait ? 0.11 : 0.04,
       );
       return { cam, target, fov };
     },
@@ -908,6 +1083,7 @@ export class CinematicDirector {
   private shotSeed = 0.5;
   private recentHistory: number[] = [];
   private earthShotCounter = 0;
+  private overviewShotCounter = 0;
   private totalShotCounter = 0;
 
   private transitionElapsed = 0;
@@ -1103,15 +1279,27 @@ export class CinematicDirector {
   }
 
   private pickNextShotIndex(): number {
-    const earthRatio = this.totalShotCounter > 0 ? this.earthShotCounter / this.totalShotCounter : 0.6;
-    const wantEarth =
-      earthRatio < 0.52 ? true : earthRatio > 0.68 ? false : Math.random() < 0.60;
+    // Target ~50% Earth & LEO / ~40% Planets & Moons / ~10% Solar System Overview
+    const earthRatio = this.totalShotCounter > 0 ? this.earthShotCounter / this.totalShotCounter : 0.5;
+    const overviewRatio = this.totalShotCounter > 0 ? this.overviewShotCounter / this.totalShotCounter : 0.0;
+
+    let desiredCategory: 'earth' | 'planetary' | 'overview';
+    if (this.totalShotCounter >= 5 && overviewRatio < 0.09 && Math.random() < 0.35) {
+      desiredCategory = 'overview';
+    } else if (earthRatio < 0.45) {
+      desiredCategory = 'earth';
+    } else if (earthRatio > 0.56) {
+      desiredCategory = Math.random() < 0.14 && overviewRatio < 0.12 ? 'overview' : 'planetary';
+    } else {
+      const r = Math.random();
+      desiredCategory = r < 0.50 ? 'earth' : r < 0.90 ? 'planetary' : 'overview';
+    }
 
     const preferred: number[] = [];
     const fallback: number[] = [];
     for (let i = 0; i < CINEMATIC_SHOTS.length; i++) {
       if (this.recentHistory.includes(i)) continue;
-      if (CINEMATIC_SHOTS[i].isEarthHero === wantEarth) {
+      if (CINEMATIC_SHOTS[i].category === desiredCategory) {
         preferred.push(i);
       } else {
         fallback.push(i);
@@ -1130,11 +1318,13 @@ export class CinematicDirector {
 
   private recordHistory(idx: number): void {
     this.totalShotCounter += 1;
-    if (CINEMATIC_SHOTS[idx].isEarthHero) {
+    if (CINEMATIC_SHOTS[idx].category === 'earth') {
       this.earthShotCounter += 1;
+    } else if (CINEMATIC_SHOTS[idx].category === 'overview') {
+      this.overviewShotCounter += 1;
     }
     this.recentHistory.push(idx);
-    if (this.recentHistory.length > 4) {
+    if (this.recentHistory.length > 5) {
       this.recentHistory.shift();
     }
   }

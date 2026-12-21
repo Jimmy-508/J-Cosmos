@@ -43,7 +43,7 @@ const SEGMENTS_PER_METEOR = 20;
 export class MeteorSystem {
   public readonly group = new THREE.Group();
   private enabled = true;
-  private spawnCooldownSec = 4.5; // First gentle meteor arrives naturally within a few seconds
+  private spawnCooldownSec = 9.0; // Unhurried rare arrival so meteors feel like serendipitous encounters
 
   private readonly meteors: ActiveMeteor[] = [];
   private readonly lineMeshes: THREE.Line[] = [];
@@ -153,11 +153,11 @@ export class MeteorSystem {
   ): void {
     if (!this.enabled) return;
 
-    // Count down to next serene random meteor (low frequency: ~8–19s intervals)
+    // Count down to next serene random meteor (genuinely rare, non-periodic: 14–36s intervals)
     this.spawnCooldownSec -= dt;
     if (this.spawnCooldownSec <= 0) {
       this.trySpawnMeteor(frame, originWorld, camera, focusBody);
-      this.spawnCooldownSec = 8.0 + Math.random() * 11.5;
+      this.spawnCooldownSec = 14.0 + Math.random() * 22.0;
     }
 
     const earthRelX = frame.earth.worldPos.x - originWorld.x;
@@ -279,7 +279,9 @@ export class MeteorSystem {
       return;
     }
 
-    // Deep-space subtle artistic shooting-star streak in mid-background (strictly avoiding all planets!)
+    // Deep-space distant light streak: strictly rare (25% chance) so outer space stays serene & uncluttered!
+    if (Math.random() > 0.25) return;
+
     this._camFwd.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
     this._camRight.set(1, 0, 0).applyQuaternion(camera.quaternion).normalize();
     this._camUp.set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();

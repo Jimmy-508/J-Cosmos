@@ -56,27 +56,28 @@ export function createMilkyWayDome(milkyWayMap: THREE.Texture): THREE.Mesh {
 
       void main() {
         vec3 tex = texture2D(uMap, vUv).rgb;
-        // Preserve deep cosmic black floor while revealing delicate Milky Way cloud structure (NaN-safe spow3!)
-        vec3 mw = spow3(max(tex, vec3(0.0)), vec3(1.42)) * uExposure;
+        // Preserve deep velvety cosmic black floor while revealing crisp Milky Way structure (NaN-safe spow3!)
+        vec3 mw = spow3(max(tex, vec3(0.0)), vec3(1.55)) * uExposure;
         float mwLum = dot(mw, vec3(0.299, 0.587, 0.114));
 
-        vec3 coolMw = vec3(mwLum) * vec3(0.84, 0.91, 1.08);
-        vec3 gradedMw = mix(coolMw, mw * vec3(1.04, 0.98, 0.94), 0.72);
+        vec3 coolMw = vec3(mwLum) * vec3(0.86, 0.92, 1.06);
+        vec3 gradedMw = mix(coolMw, mw * vec3(1.03, 0.98, 0.93), 0.78);
 
-        float galBand = exp(-pow(vDir.y * 3.1, 2.0));
-        float wideHalo = exp(-pow(vDir.y * 1.45, 2.0));
+        float galBand = exp(-pow(vDir.y * 3.8, 2.0));
+        float wideHalo = exp(-pow(vDir.y * 2.2, 2.0));
 
-        float n1 = fbm(vDir * 2.6 + vec3(1.4, -0.7, 2.1)) * 0.5 + 0.5;
-        float n2 = fbm(vDir * 5.2 + vec3(n1 * 1.1, 0.5, -1.8)) * 0.5 + 0.5;
-        float dustRift = smoothstep(0.46, 0.74, fbm(vDir * 6.8 + vec3(-2.3, 1.1, 0.9)) * 0.5 + 0.5);
+        float n1 = fbm(vDir * 3.4 + vec3(1.4, -0.7, 2.1)) * 0.5 + 0.5;
+        float n2 = fbm(vDir * 7.2 + vec3(n1 * 1.15, 0.5, -1.8)) * 0.5 + 0.5;
+        float fineDust = fbm(vDir * 11.5 + vec3(-2.3, 1.1, 0.9)) * 0.5 + 0.5;
+        float dustRift = smoothstep(0.42, 0.72, fineDust);
 
-        // Photorealistic low-saturation deep-space nebulae & interstellar dust (calm & deep, never loud)
-        vec3 blueNeb = vec3(0.026, 0.048, 0.105) * smoothstep(0.44, 0.84, n1) * wideHalo;
-        vec3 violetNeb = vec3(0.036, 0.024, 0.062) * smoothstep(0.50, 0.88, n2) * (0.30 + 0.70 * wideHalo);
-        vec3 warmGoldDust = vec3(0.075, 0.054, 0.034) * smoothstep(0.52, 0.86, n1 * n2 * 1.35) * galBand;
+        // Restrained, high-contrast deep-space filaments & interstellar dust rifts (NO blurry purple fog!)
+        vec3 blueNeb = vec3(0.011, 0.022, 0.048) * smoothstep(0.52, 0.88, n1) * wideHalo;
+        vec3 violetNeb = vec3(0.011, 0.008, 0.022) * smoothstep(0.58, 0.90, n2) * galBand;
+        vec3 warmGoldDust = vec3(0.048, 0.034, 0.020) * smoothstep(0.56, 0.88, n1 * n2 * 1.40) * galBand;
 
-        float darkLaneMask = 1.0 - dustRift * galBand * 0.52;
-        vec3 deepSpaceBase = vec3(0.006, 0.009, 0.017);
+        float darkLaneMask = 1.0 - dustRift * galBand * 0.64;
+        vec3 deepSpaceBase = vec3(0.0022, 0.0034, 0.0068);
         vec3 finalCol = deepSpaceBase + (gradedMw + blueNeb + violetNeb + warmGoldDust) * darkLaneMask;
 
         gl_FragColor = vec4(finalCol, 1.0);
