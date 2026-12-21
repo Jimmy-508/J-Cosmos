@@ -156,10 +156,19 @@ export class CosmosEngine {
       this.solarSystem.setOrbitsVisible(false);
       this.cameraController.jumpToAuroraVerification(this.latestFrame);
       this.callbacks.onIdleStateChange(true);
-    } else if (sceneParam === 'saturn-backlit' || sceneParam === 'sunrise-roam' || sceneParam === 'sunrise-cinema') {
+    } else if (
+      sceneParam === 'saturn-backlit' ||
+      sceneParam === 'sunrise-roam' ||
+      sceneParam === 'sunrise-cinema' ||
+      sceneParam === 'aurora-cinema'
+    ) {
       const shotId =
-        sceneParam === 'saturn-backlit' ? 'saturn-backlit-rings' : 'earth-orbital-sunrise';
-      const instant = sceneParam === 'sunrise-cinema';
+        sceneParam === 'saturn-backlit'
+          ? 'saturn-backlit-rings'
+          : sceneParam === 'aurora-cinema'
+            ? 'earth-polar-aurora'
+            : 'earth-orbital-sunrise';
+      const instant = sceneParam === 'sunrise-cinema' || sceneParam === 'aurora-cinema';
       this.cameraController.enterAutoRoam(shotId, instant);
       this.solarSystem.setOrbitsVisible(false);
       this.callbacks.onIdleStateChange(true);
@@ -199,10 +208,19 @@ export class CosmosEngine {
         mode: this.cameraController.getMode(),
         focus: this.cameraController.getFocusBody(),
         roamScene: this.cameraController.roamDirector.getActiveSceneInfo(),
+        roamProgress: this.cameraController.roamDirector.getShotProgress(),
         sunVisibility: this.solarSystem.lastSunVisibility,
+        orbitsVisible: this.solarSystem.isOrbitsVisible(),
+        cameraFov: this.camera.fov,
         memoryGeometries: this.renderer.info.memory.geometries,
         memoryTextures: this.renderer.info.memory.textures,
       }),
+      getSunScreenNdc: () => {
+        const sunPos = this.solarSystem.nodes.sun.root.position.clone();
+        sunPos.project(this.camera);
+        return { x: sunPos.x, y: sunPos.y, z: sunPos.z };
+      },
+      playFeaturedScene: (scene: 'earth-sunrise' | 'earth-aurora') => this.playFeaturedScene(scene),
       flyTo: (id: BodyId) => this.flyToBody(id),
       flyToOverview: () => this.flyToOverview(),
       triggerIdleRoam: (shotId?: string) => {
@@ -241,8 +259,12 @@ export class CosmosEngine {
       this.solarSystem.rebuildOrbitLines(this.timeEngine.getSimDate(), next.scaleMode);
     }
 
-    if (prev.showOrbits !== next.showOrbits && !this.idleDetector.getIsIdle()) {
-      this.solarSystem.setOrbitsVisible(next.showOrbits);
+    if (prev.showOrbits !== next.showOrbits) {
+      const isCinematicMode =
+        this.idleDetector.getIsIdle() || this.cameraController.getMode() === 'roam';
+      if (!isCinematicMode) {
+        this.solarSystem.setOrbitsVisible(next.showOrbits);
+      }
     }
 
     if (prev.showMeteors !== next.showMeteors) {
@@ -268,6 +290,7 @@ export class CosmosEngine {
   public flyToBody(id: BodyId): void {
     this.idleDetector.notifyActivity();
     this.cameraController.flyToBody(id, this.latestFrame);
+    this.solarSystem.setOrbitsVisible(this.settings.showOrbits);
     this.solarSystem.setSelectedBodyHighlight(id);
     this.solarSystem.applyQuality(this.resolvedQuality, id);
     this.callbacks.onFocusChange(id);
@@ -276,6 +299,7 @@ export class CosmosEngine {
   public flyToOverview(): void {
     this.idleDetector.notifyActivity();
     this.cameraController.flyToOverview(this.latestFrame, this.settings.scaleMode);
+    this.solarSystem.setOrbitsVisible(this.settings.showOrbits);
     this.solarSystem.setSelectedBodyHighlight(null);
     this.callbacks.onFocusChange(null);
   }
@@ -445,11 +469,11 @@ export class CosmosEngine {
       const rawSunVis = this.solarSystem.lastSunVisibility;
       this.smoothedSunVis += (rawSunVis - this.smoothedSunVis) * Math.min(1, dt * 2.4);
       const diamondPulse = Math.sin(Math.min(1, this.smoothedSunVis * 2.0) * Math.PI);
-      // Night sky gets subtle exposure lift (1.10); emerging Sun gently stops down iris (0.98) like real cinema optics
-      this.renderer.toneMappingExposure = 1.10 - this.smoothedSunVis * 0.12;
+      // Night limb gets rich exposure (1.12); emerging Sun gently stops down cinema iris (0.96)
+      this.renderer.toneMappingExposure = 1.12 - this.smoothedSunVis * 0.16;
       if (this.useComposer) {
         this.bloomPass.strength =
-          this.baseBloomStrength * (0.86 + this.smoothedSunVis * 0.18 + diamondPulse * 0.26);
+          this.baseBloomStrength * (0.84 + this.smoothedSunVis * 0.22 + diamondPulse * 0.30);
       }
 
       // Low-pass filter clock backdrop luminance smoothly so clock readability NEVER flickers!

@@ -49,7 +49,8 @@ function jCosmosPwaPlugin(): Plugin {
 
       walk(distDir);
       const shortHash = hash.digest('hex').slice(0, 10);
-      const version = `v1.2.0-${shortHash}`;
+      const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8')) as { version?: string };
+      const version = `v${pkg.version ?? '1.3.0'}-${shortHash}`;
 
       fs.writeFileSync(
         path.join(distDir, 'precache-manifest.json'),

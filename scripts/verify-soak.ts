@@ -37,24 +37,36 @@ function measureEarthSunriseVisibility(u: number, aspect: number): number {
     earth.worldPos.y - sun.worldPos.y,
     earth.worldPos.z - sun.worldPos.z,
   );
-  const realisticSunR = Math.min(sun.worldRadius, Math.max(1.15, distEarthSun * 0.021));
+  const realisticSunR = Math.min(sun.worldRadius, Math.max(1.35, distEarthSun * 0.026));
   const alphaSun = Math.asin(Math.min(0.9999, realisticSunR / dSun));
   const alphaEarth = Math.asin(Math.min(0.9999, earth.worldRadius / dEarth));
   return computeCircleVisibleFraction(alphaSun, alphaEarth, sep);
 }
 
-const visOccluded = measureEarthSunriseVisibility(0.36, 16 / 9);
-const visPartial = measureEarthSunriseVisibility(0.54, 16 / 9);
-const visFull = measureEarthSunriseVisibility(0.88, 16 / 9);
-console.log(`  Stage A (Pre-Dawn Occluded behind Earth, u=0.36): vis = ${visOccluded.toFixed(4)} (expected 0.0000)`);
-console.log(`  Stage B (First-Light Sunrise Emergence, u=0.54): vis = ${visPartial.toFixed(4)} (expected 0.05..0.95)`);
-console.log(`  Stage C (Full Compact Sun Above Horizon, u=0.88): vis = ${visFull.toFixed(4)} (expected 1.0000)`);
+const visOccluded = measureEarthSunriseVisibility(0.16, 16 / 9);
+const visPartial = measureEarthSunriseVisibility(0.38, 16 / 9);
+const visFull = measureEarthSunriseVisibility(0.78, 16 / 9);
+const visPortraitPartial = measureEarthSunriseVisibility(0.38, 393 / 852);
+const visPortraitFull = measureEarthSunriseVisibility(0.78, 393 / 852);
+console.log(`  Stage A (Pre-Dawn Occluded behind Earth, u=0.16): vis = ${visOccluded.toFixed(4)} (expected 0.0000)`);
+console.log(`  Stage B (First-Light Limb Kiss Desktop,  u=0.38): vis = ${visPartial.toFixed(4)} (expected 0.05..0.95)`);
+console.log(`  Stage C (Full Sun Above Limb Desktop,    u=0.78): vis = ${visFull.toFixed(4)} (expected 1.0000)`);
+console.log(`  Stage D (First-Light Limb Kiss Portrait, u=0.38): vis = ${visPortraitPartial.toFixed(4)} (expected 0.05..0.95)`);
+console.log(`  Stage E (Full Sun Above Limb Portrait,   u=0.78): vis = ${visPortraitFull.toFixed(4)} (expected 1.0000)`);
 
-if (visOccluded > 0.001 || visPartial < 0.05 || visPartial > 0.95 || visFull < 0.99) {
+if (
+  visOccluded > 0.001 ||
+  visPartial < 0.05 ||
+  visPartial > 0.95 ||
+  visFull < 0.99 ||
+  visPortraitPartial < 0.05 ||
+  visPortraitPartial > 0.95 ||
+  visPortraitFull < 0.99
+) {
   console.error('SUNRISE OCCLUSION VERIFICATION FAILED!');
   process.exit(1);
 }
-console.log('[PASS] Sun occlusion & sunrise emergence curve physically verified.\n');
+console.log('[PASS] Sun occlusion & sunrise emergence curve physically verified (Desktop + iPhone 16 Portrait).\n');
 
 console.log('=== 2. 30-Minute (108,000 Frames @ 60 FPS) Continuous Auto-Roam Soak ===');
 const TOTAL_SECONDS = 1800;

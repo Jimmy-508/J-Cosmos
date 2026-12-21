@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import type { BodyId, CameraMode, ScaleMode } from '../../types/cosmos';
 import type { EphemerisFrame, Vec3D } from '../astronomy/Ephemeris';
 import {
-  AutoRoamDirector,
+  CinematicDirector,
   enforceCollisionSafety,
   evaluateEarthAuroraPose,
   evaluateEarthSunrisePose,
   getAspectDistanceMultiplier,
-} from './AutoRoamDirector';
+} from './CinematicDirector';
 
 function smootherstep(t: number): number {
   const c = Math.max(0, Math.min(1, t));
@@ -23,11 +23,21 @@ function smootherstep(t: number): number {
  * - Completely decoupled from TimeEngine
  */
 export class CameraController {
-  public readonly roamDirector = new AutoRoamDirector();
+  public readonly director = new CinematicDirector();
+  public get roamDirector(): CinematicDirector {
+    return this.director;
+  }
 
   private mode: CameraMode = 'free';
   private focusBody: BodyId | null = 'earth';
   private viewportAspect = 16 / 9;
+
+  private currentFov = 44;
+  private targetFov = 44;
+  private currentUp: Vec3D = { x: 0, y: 1, z: 0 };
+  private targetUp: Vec3D = { x: 0, y: 1, z: 0 };
+  private customFov: number | null = null;
+  private customUp: Vec3D | null = null;
 
   private anchorWorld: Vec3D = { x: 0, y: 0, z: 0 };
   private theta = 0.85;
@@ -76,12 +86,22 @@ export class CameraController {
     this.onBodyClick = callbacks.onBodyClick;
     this.onUserTakeover = callbacks.onUserTakeover;
     this.viewportAspect = Math.max(0.3, domElement.clientWidth / Math.max(1, domElement.clientHeight));
+    const baseFov = this.getFreeBaseFov();
+    this.currentFov = baseFov;
+    this.targetFov = baseFov;
     this.attachEvents();
+  }
+
+  public getFreeBaseFov(): number {
+    return this.viewportAspect < 0.75 ? 48 : 44;
   }
 
   public setViewportAspect(aspect: number): void {
     const prevAspect = this.viewportAspect;
     this.viewportAspect = Math.max(0.3, aspect);
+    if (this.mode !== 'roam' && this.customFov === null) {
+      this.targetFov = this.getFreeBaseFov();
+    }
     // When rotating phone between portrait & landscape, rescale current radius proportionally
     if (this.initialized && this.mode === 'free' && Math.abs(prevAspect - this.viewportAspect) > 0.15) {
       const prevK = getAspectDistanceMultiplier(prevAspect, false);
@@ -139,8 +159,8 @@ export class CameraController {
     this.roamDirector.stop();
     this.mode = 'free';
     this.focusBody = 'earth';
-    // Beat 3 occluded (u=0.38 -> glowing pre-dawn limb, vis=0), Beat 4 partial (u=0.55 -> First Light!), Beat 5/6 full (u=0.88)
-    const u = stage === 'occluded' ? 0.38 : stage === 'partial' ? 0.55 : 0.88;
+    // Beat 1 occluded (u=0.18 -> glowing pre-dawn limb, vis=0), Beat 2 partial (u=0.38 -> First Light limb kiss!), Beat 3/4 full (u=0.78)
+    const u = stage === 'occluded' ? 0.18 : stage === 'partial' ? 0.38 : 0.78;
     const pose = evaluateEarthSunrisePose(frame, u, this.viewportAspect);
     this.camWorld = enforceCollisionSafety(pose.cam, frame);
     this.lookWorld = { ...pose.target };
@@ -150,6 +170,12 @@ export class CameraController {
       y: pose.target.y - frame.earth.worldPos.y,
       z: pose.target.z - frame.earth.worldPos.z,
     };
+    this.customFov = pose.fov;
+    this.currentFov = pose.fov;
+    this.targetFov = pose.fov;
+    this.customUp = pose.up ? { ...pose.up } : { x: 0, y: 1, z: 0 };
+    this.currentUp = { ...this.customUp };
+    this.targetUp = { ...this.customUp };
     this.syncSphericalFromPose();
   }
 
@@ -157,7 +183,7 @@ export class CameraController {
     this.roamDirector.stop();
     this.mode = 'free';
     this.focusBody = 'earth';
-    const pose = evaluateEarthAuroraPose(frame, 0.35, this.viewportAspect);
+    const pose = evaluateEarthAuroraPose(frame, 0.42, this.viewportAspect);
     this.camWorld = enforceCollisionSafety(pose.cam, frame);
     this.lookWorld = { ...pose.target };
     this.anchorWorld = { ...frame.earth.worldPos };
@@ -166,11 +192,21 @@ export class CameraController {
       y: pose.target.y - frame.earth.worldPos.y,
       z: pose.target.z - frame.earth.worldPos.z,
     };
+    this.customFov = pose.fov;
+    this.currentFov = pose.fov;
+    this.targetFov = pose.fov;
+    this.customUp = pose.up ? { ...pose.up } : { x: 0, y: 1, z: 0 };
+    this.currentUp = { ...this.customUp };
+    this.targetUp = { ...this.customUp };
     this.syncSphericalFromPose();
   }
 
   public flyToBody(id: BodyId, frame: EphemerisFrame): void {
     this.customLookOffset = null;
+    this.customFov = null;
+    this.customUp = null;
+    this.targetFov = this.getFreeBaseFov();
+    this.targetUp = { x: 0, y: 1, z: 0 };
     if (this.mode === 'roam') {
       this.roamDirector.stop();
     }
@@ -207,6 +243,10 @@ export class CameraController {
 
   public flyToOverview(frame: EphemerisFrame, scaleMode: ScaleMode): void {
     this.customLookOffset = null;
+    this.customFov = null;
+    this.customUp = null;
+    this.targetFov = this.getFreeBaseFov();
+    this.targetUp = { x: 0, y: 1, z: 0 };
     if (this.mode === 'roam') {
       this.roamDirector.stop();
     }
@@ -251,15 +291,31 @@ export class CameraController {
 
   public enterAutoRoam(forcedShotId?: string, instantStart = false): void {
     if (this.mode === 'roam' && !forcedShotId) return;
+    this.customLookOffset = null;
+    this.customFov = null;
+    this.customUp = null;
     this.mode = 'roam';
-    this.roamDirector.start(this.camWorld, this.lookWorld, this.focusBody, forcedShotId, instantStart);
+    this.director.start(
+      this.camWorld,
+      this.lookWorld,
+      this.focusBody,
+      forcedShotId,
+      instantStart,
+      this.currentFov,
+      this.currentUp,
+    );
   }
 
   public exitAutoRoamSeamlessly(frame: EphemerisFrame): void {
     if (this.mode !== 'roam') return;
-    const roamFocus = this.roamDirector.getFocusedBody();
-    this.roamDirector.stop();
+    const roamFocus = this.director.getFocusedBody();
+    this.director.stop();
     this.mode = 'free';
+    this.customLookOffset = null;
+    this.customFov = null;
+    this.customUp = null;
+    this.targetFov = this.getFreeBaseFov();
+    this.targetUp = { x: 0, y: 1, z: 0 };
 
     this.focusBody = roamFocus;
     this.anchorWorld = roamFocus ? { ...frame[roamFocus].worldPos } : { ...frame.sun.worldPos };
@@ -277,10 +333,15 @@ export class CameraController {
     }
 
     if (this.mode === 'roam') {
-      const res = this.roamDirector.update(dt, frame, scaleMode, this.viewportAspect);
+      const res = this.director.update(dt, frame, scaleMode, this.viewportAspect);
       this.camWorld = res.cam;
       this.lookWorld = res.target;
       this.focusBody = res.focusBody;
+      this.targetFov = res.fov;
+      this.targetUp = res.up ?? { x: 0, y: 1, z: 0 };
+      const cineDamp = 1 - Math.exp(-5.0 * dt);
+      this.currentFov += (this.targetFov - this.currentFov) * cineDamp;
+      this.currentUp = this.lerpNormUp(this.currentUp, this.targetUp, cineDamp);
     } else if (this.mode === 'transition') {
       this.flightElapsed += dt;
       const u = smootherstep(this.flightElapsed / this.flightDuration);
@@ -364,12 +425,34 @@ export class CameraController {
       this.camWorld = enforceCollisionSafety(this.camWorld, frame);
     }
 
+    if (this.mode !== 'roam') {
+      const freeDamp = 1 - Math.exp(-4.5 * dt);
+      const desiredFov = this.customFov ?? this.getFreeBaseFov();
+      const desiredUp = this.customUp ?? { x: 0, y: 1, z: 0 };
+      this.currentFov += (desiredFov - this.currentFov) * freeDamp;
+      this.currentUp = this.lerpNormUp(this.currentUp, desiredUp, freeDamp);
+    }
+
+    if (Math.abs(camera.fov - this.currentFov) > 0.01) {
+      camera.fov = this.currentFov;
+      camera.updateProjectionMatrix();
+    }
+
+    camera.up.set(this.currentUp.x, this.currentUp.y, this.currentUp.z);
     camera.position.set(
       this.camWorld.x - this.lookWorld.x,
       this.camWorld.y - this.lookWorld.y,
       this.camWorld.z - this.lookWorld.z,
     );
     camera.lookAt(0, 0, 0);
+  }
+
+  private lerpNormUp(a: Vec3D, b: Vec3D, t: number): Vec3D {
+    const x = a.x + (b.x - a.x) * t;
+    const y = a.y + (b.y - a.y) * t;
+    const z = a.z + (b.z - a.z) * t;
+    const l = Math.hypot(x, y, z);
+    return l > 1e-5 ? { x: x / l, y: y / l, z: z / l } : { x: 0, y: 1, z: 0 };
   }
 
   /**
@@ -450,6 +533,9 @@ export class CameraController {
 
     if (Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y) > 5) {
       this.dragMoved = true;
+      this.customLookOffset = null;
+      this.customFov = null;
+      this.customUp = null;
       if (this.mode === 'transition') {
         this.mode = 'free';
       }

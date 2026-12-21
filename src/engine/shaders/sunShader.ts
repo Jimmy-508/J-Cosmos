@@ -197,17 +197,18 @@ export function createSunFlareMaterial(): THREE.ShaderMaterial {
         float angle = atan(p.y, p.x);
 
         // Delicate 6-point optical diffraction starburst that kisses the horizon at First Light
-        float fineStar = spow(abs(cos(angle * 3.0 + 0.18)), 36.0) * exp(-r * 4.4) * (0.14 + diamondPeak * 0.34);
-        // Subtle cinema horizon anamorphic gleam
-        float horizonGlint = exp(-abs(p.y) * 42.0) * exp(-abs(p.x) * 2.8) * (0.18 + diamondPeak * 0.58);
+        float fineStar = spow(abs(cos(angle * 3.0 + 0.18)), 36.0) * exp(-r * 4.4) * (0.14 + diamondPeak * 0.36);
+        // Whisper-thin cinema anamorphic horizontal lens streak that ignites gracefully during limb kiss!
+        float anamorphicCore = exp(-abs(p.y) * 58.0) * exp(-abs(p.x) * 2.1) * (0.28 + diamondPeak * 0.92);
+        float anamorphicSoft = exp(-abs(p.y) * 20.0) * exp(-abs(p.x) * 3.0) * (0.10 + diamondPeak * 0.34);
         float shimmer = 0.98 + 0.02 * sin(uTime * 1.1 + angle * 3.0);
 
         vec3 coreCol = vec3(1.0, 0.96, 0.88);
-        vec3 outerCol = vec3(0.98, 0.62, 0.26);
-        vec3 glintCol = mix(vec3(0.84, 0.91, 1.0), vec3(1.0, 0.84, 0.58), firstLight * 0.78);
+        vec3 outerCol = vec3(0.98, 0.64, 0.28);
+        vec3 glintCol = mix(vec3(0.92, 0.95, 1.0), vec3(1.0, 0.86, 0.60), 0.55 + firstLight * 0.45);
 
         vec3 col = mix(outerCol, coreCol, exp(-r * 5.0)) * (corePinpoint + softScatter + fineStar) * shimmer;
-        col += glintCol * horizonGlint * 0.52;
+        col += glintCol * (anamorphicCore + anamorphicSoft) * 0.68;
 
         float edgeFade = smoothstep(1.0, 0.52, r);
         col *= edgeFade * visCurve;

@@ -17,14 +17,15 @@ import type {
   TimeSnapshot,
 } from './types/cosmos';
 
-const SETTINGS_STORAGE_KEY = 'j-cosmos-settings-v1-1';
+const SETTINGS_STORAGE_KEY = 'j-cosmos-settings-v1-3';
+const LEGACY_SETTINGS_STORAGE_KEY = 'j-cosmos-settings-v1-1';
 
 const DEFAULT_SETTINGS: AppSettings = {
   scaleMode: 'viewing',
   quality: 'high',
   fpsLimit: 60,
   showLabels: false,
-  showOrbits: true,
+  showOrbits: false,
   showMeteors: true,
   clock: {
     enabled: true,
@@ -49,15 +50,31 @@ const DEFAULT_SETTINGS: AppSettings = {
 function loadInitialSettings(): AppSettings {
   try {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return DEFAULT_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<AppSettings>;
-    return {
-      ...DEFAULT_SETTINGS,
-      ...parsed,
-      clock: { ...DEFAULT_SETTINGS.clock, ...(parsed.clock ?? {}) },
-      audio: { ...DEFAULT_SETTINGS.audio, ...(parsed.audio ?? {}), enabled: false },
-      autoRoam: { ...DEFAULT_SETTINGS.autoRoam, ...(parsed.autoRoam ?? {}) },
-    };
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<AppSettings>;
+      return {
+        ...DEFAULT_SETTINGS,
+        ...parsed,
+        clock: { ...DEFAULT_SETTINGS.clock, ...(parsed.clock ?? {}) },
+        audio: { ...DEFAULT_SETTINGS.audio, ...(parsed.audio ?? {}), enabled: false },
+        autoRoam: { ...DEFAULT_SETTINGS.autoRoam, ...(parsed.autoRoam ?? {}) },
+      };
+    }
+    // One-time clean migration from V1.1/V1.2 preferences: preserve user's clock/quality/idle settings
+    // while honoring the V1.3 default of orbits OFF until manually toggled by the user.
+    const legacyRaw = window.localStorage.getItem(LEGACY_SETTINGS_STORAGE_KEY);
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw) as Partial<AppSettings>;
+      return {
+        ...DEFAULT_SETTINGS,
+        ...legacy,
+        showOrbits: false,
+        clock: { ...DEFAULT_SETTINGS.clock, ...(legacy.clock ?? {}) },
+        audio: { ...DEFAULT_SETTINGS.audio, ...(legacy.audio ?? {}), enabled: false },
+        autoRoam: { ...DEFAULT_SETTINGS.autoRoam, ...(legacy.autoRoam ?? {}) },
+      };
+    }
+    return DEFAULT_SETTINGS;
   } catch {
     return DEFAULT_SETTINGS;
   }

@@ -587,6 +587,10 @@ export class SolarSystem {
     this.orbitGroup.visible = visible;
   }
 
+  public isOrbitsVisible(): boolean {
+    return this.orbitGroup.visible;
+  }
+
   public setMeteorsVisible(visible: boolean): void {
     this.meteors.setEnabled(visible);
   }
@@ -651,9 +655,9 @@ export class SolarSystem {
         fState.worldPos.y - frame.sun.worldPos.y,
         fState.worldPos.z - frame.sun.worldPos.z,
       );
-      // Smooth blend: close planetary orbit uses realistic ~2.3° ISS telephoto Sun angular diameter
+      // Smooth blend: close planetary orbit uses harmonious ~2.9° ISS telephoto Sun angular diameter
       const closeFactor = 1.0 - THREE.MathUtils.smoothstep(camToFocus / Math.max(fState.worldRadius, 0.1), 4.5, 16.0);
-      const realisticSunR = Math.min(frame.sun.worldRadius, Math.max(1.15, distFocusToSun * 0.021));
+      const realisticSunR = Math.min(frame.sun.worldRadius, Math.max(1.35, distFocusToSun * 0.026));
       sunRenderR = THREE.MathUtils.lerp(frame.sun.worldRadius, realisticSunR, closeFactor);
     }
     this.lastSunRenderRadius = sunRenderR;

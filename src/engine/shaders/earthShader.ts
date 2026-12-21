@@ -334,18 +334,19 @@ export function createEarthAtmosphereMaterial(): THREE.ShaderMaterial {
         float accumNight = 0.0;
 
         float cosTheta = dot(rd, L);
-        // Dual Henyey-Greenstein Mie forward scattering: broad warm horizon halo + tight intense sunrise peak
-        float gBroad = 0.68;
-        float gTight = 0.90;
-        float mieBroad = (1.0 - gBroad * gBroad) / max(0.04, spow(1.0 + gBroad * gBroad - 2.0 * gBroad * cosTheta, 1.5)) * 0.11;
-        float mieTight = (1.0 - gTight * gTight) / max(0.015, spow(1.0 + gTight * gTight - 2.0 * gTight * cosTheta, 1.5)) * 0.055;
+        // Focused Dual Henyey-Greenstein Mie scattering: concentrates molten amber-gold right around the
+        // Sun-limb contact point while keeping the rest of Earth's curved limb crisp, cool sapphire blue!
+        float gBroad = 0.78;
+        float gTight = 0.93;
+        float mieBroad = (1.0 - gBroad * gBroad) / max(0.03, spow(1.0 + gBroad * gBroad - 2.0 * gBroad * cosTheta, 1.5)) * 0.085;
+        float mieTight = (1.0 - gTight * gTight) / max(0.012, spow(1.0 + gTight * gTight - 2.0 * gTight * cosTheta, 1.5)) * 0.052;
         float miePhase = mieBroad + mieTight;
         float rayleighPhase = 0.75 * (1.0 + cosTheta * cosTheta);
 
         // Horizon grazing factor boosts optical path richness when skimming tangentially along Earth's curved limb
         vec3 midP = ro + rd * (0.5 * (tStart + tEnd));
         float minAltNorm = clamp((length(midP) - uEarthRadius) / shellThickness, 0.0, 1.0);
-        float horizonBoost = 1.0 + 0.55 * exp(-minAltNorm * 4.5);
+        float horizonBoost = 1.0 + 0.50 * exp(-minAltNorm * 4.5);
 
         for (int i = 0; i < STEPS; i++) {
           float t = tStart + (float(i) + 0.5) * dt;
@@ -354,44 +355,46 @@ export function createEarthAtmosphereMaterial(): THREE.ShaderMaterial {
           float hNorm = clamp((r - uEarthRadius) / shellThickness, 0.0, 1.0);
 
           // Physically inspired dual exponential density: taller Rayleigh blue deck + razor-thin dense Mie lower dawn layer
-          float densityR = exp(-hNorm * 3.9);
-          float densityM = exp(-hNorm * 9.2);
+          float densityR = exp(-hNorm * 3.7);
+          float densityM = exp(-hNorm * 9.8);
 
           vec3 pDir = p / max(r, 1e-5);
           float sunElev = dot(pDir, L);
 
           // Atmospheric refraction allows pre-dawn twilight scatter slightly past the geometric horizon
           float sunVis = smoothstep(-0.26, 0.28, sunElev);
-          float preDawnBand = exp(-pow((sunElev + 0.045) / 0.19, 2.0));
-          float dawnCore = exp(-pow((sunElev + 0.005) / 0.12, 2.0));
+          float preDawnBand = exp(-pow((sunElev + 0.045) / 0.18, 2.0));
+          float dawnCore = exp(-pow((sunElev + 0.005) / 0.11, 2.0));
 
-          // Authentic ISS layered Rayleigh palette: deep cobalt outer -> vivid cerulean mid -> luminous pale cyan lower
-          vec3 outerIndigo = vec3(0.06, 0.22, 0.76);
-          vec3 midCerulean = vec3(0.22, 0.60, 1.0);
-          vec3 lowerCyan = vec3(0.72, 0.90, 1.0);
-          vec3 rayCol = mix(lowerCyan, midCerulean, smoothstep(0.06, 0.42, hNorm));
-          rayCol = mix(rayCol, outerIndigo, smoothstep(0.38, 0.92, hNorm));
+          // Vivid cool sapphire-cerulean Rayleigh palette (contrasts dramatically against warm sunrise gold!)
+          vec3 outerIndigo = vec3(0.04, 0.20, 0.88);
+          vec3 midCerulean = vec3(0.14, 0.56, 1.00);
+          vec3 lowerCyan = vec3(0.46, 0.82, 1.00);
+          vec3 rayCol = mix(lowerCyan, midCerulean, smoothstep(0.05, 0.38, hNorm));
+          rayCol = mix(rayCol, outerIndigo, smoothstep(0.34, 0.90, hNorm));
 
-          // Lower-horizon sunset extinction: deep burnt orange-crimson -> glowing golden amber right on the horizon
-          vec3 lowRedOrange = vec3(0.95, 0.30, 0.10);
-          vec3 lowGold = vec3(1.0, 0.72, 0.34);
-          vec3 sunsetCol = mix(lowGold, lowRedOrange, smoothstep(0.04, 0.48, hNorm));
-          vec3 localRay = mix(rayCol, sunsetCol, preDawnBand * 0.74 * (1.0 - hNorm * 0.52));
+          // Lower-horizon sunset extinction: deep burnt orange-crimson -> glowing golden amber ONLY near solar azimuth
+          vec3 lowRedOrange = vec3(0.98, 0.34, 0.09);
+          vec3 lowGold = vec3(1.00, 0.72, 0.30);
+          vec3 sunsetCol = mix(lowGold, lowRedOrange, smoothstep(0.06, 0.48, hNorm));
+          // Tight angular focus around Sun contact point preserves cool sapphire wings along Earth's upper/lower curve!
+          float warmFocus = spow(clamp((cosTheta - 0.52) / 0.48, 0.0, 1.0), 1.65);
+          vec3 localRay = mix(rayCol, sunsetCol, preDawnBand * (0.14 + 0.82 * warmFocus) * (1.0 - hNorm * 0.58));
 
-          accumRayleigh += localRay * densityR * (sunVis * 0.96 + preDawnBand * 0.52) * dt;
+          accumRayleigh += localRay * densityR * (sunVis * 0.95 + preDawnBand * 0.58) * dt;
 
-          // Concentrated warm white-gold & fiery amber Mie forward scattering hugging the dawn horizon
-          vec3 mieTint = mix(vec3(1.0, 0.93, 0.80), vec3(1.0, 0.48, 0.16), preDawnBand * 0.68);
-          accumMie += mieTint * densityM * (sunVis * 0.55 + preDawnBand * 0.78 + dawnCore * 0.65) * dt;
+          // Concentrated warm molten amber-gold Mie forward scattering hugging the exact sunrise contact edge
+          vec3 mieTint = mix(vec3(1.00, 0.82, 0.48), vec3(1.00, 0.46, 0.14), preDawnBand * 0.72);
+          accumMie += mieTint * densityM * (sunVis * 0.48 + preDawnBand * 0.88 + dawnCore * 0.78) * dt;
 
           accumNight += densityR * (1.0 - sunVis) * dt;
         }
 
         float normScale = (1.0 / max(uEarthRadius * 0.50, 1e-5)) * horizonBoost;
         vec3 col =
-          accumRayleigh * rayleighPhase * normScale * 1.12 +
-          accumMie * miePhase * normScale * 1.65 +
-          vec3(0.035, 0.095, 0.22) * accumNight * normScale * 0.12;
+          accumRayleigh * rayleighPhase * normScale * 1.14 +
+          accumMie * miePhase * normScale * 1.52 +
+          vec3(0.030, 0.105, 0.28) * accumNight * normScale * 0.18;
 
         if (hitsSurface) {
           col *= 0.44;
@@ -506,24 +509,24 @@ export function createAuroraGeometry(earthRadius: number): THREE.BufferGeometry 
 
   // Asymmetric, broken, overlapping organic curtains per pole (inspired by real ISS photography)
   const arcs: ArcDef[] = [
-    // Northern Aurora Borealis — 8 distinct drifting ribbons of varying lengths & heights
-    { hemi: 1, startPhi: 0.15, spanPhi: 2.35, colat: 0.34, foldAmp: 0.048, foldFreq: 3.2, hMin: 1.011, hMax: 1.112, seed: 1.13 },
-    { hemi: 1, startPhi: 1.85, spanPhi: 1.95, colat: 0.39, foldAmp: 0.056, foldFreq: 4.1, hMin: 1.012, hMax: 1.096, seed: 2.41 },
-    { hemi: 1, startPhi: 3.10, spanPhi: 2.55, colat: 0.31, foldAmp: 0.044, foldFreq: 3.6, hMin: 1.011, hMax: 1.118, seed: 3.77 },
-    { hemi: 1, startPhi: 4.75, spanPhi: 1.80, colat: 0.37, foldAmp: 0.052, foldFreq: 5.0, hMin: 1.013, hMax: 1.092, seed: 5.19 },
-    { hemi: 1, startPhi: 0.90, spanPhi: 1.35, colat: 0.27, foldAmp: 0.036, foldFreq: 4.5, hMin: 1.014, hMax: 1.084, seed: 6.83 },
-    { hemi: 1, startPhi: 2.65, spanPhi: 1.45, colat: 0.42, foldAmp: 0.040, foldFreq: 5.4, hMin: 1.012, hMax: 1.088, seed: 8.27 },
-    { hemi: 1, startPhi: 4.10, spanPhi: 1.25, colat: 0.29, foldAmp: 0.034, foldFreq: 6.2, hMin: 1.013, hMax: 1.104, seed: 9.61 },
-    { hemi: 1, startPhi: 5.55, spanPhi: 1.55, colat: 0.35, foldAmp: 0.046, foldFreq: 3.8, hMin: 1.011, hMax: 1.100, seed: 11.07 },
-    // Southern Aurora Australis — 8 distinct organic ribbons
-    { hemi: -1, startPhi: 0.35, spanPhi: 2.40, colat: 0.35, foldAmp: 0.050, foldFreq: 3.4, hMin: 1.011, hMax: 1.114, seed: 13.3 },
-    { hemi: -1, startPhi: 2.05, spanPhi: 1.90, colat: 0.40, foldAmp: 0.054, foldFreq: 4.3, hMin: 1.012, hMax: 1.095, seed: 14.9 },
-    { hemi: -1, startPhi: 3.40, spanPhi: 2.30, colat: 0.32, foldAmp: 0.046, foldFreq: 3.9, hMin: 1.011, hMax: 1.116, seed: 16.4 },
-    { hemi: -1, startPhi: 4.95, spanPhi: 1.75, colat: 0.38, foldAmp: 0.048, foldFreq: 4.8, hMin: 1.013, hMax: 1.090, seed: 18.1 },
-    { hemi: -1, startPhi: 1.15, spanPhi: 1.30, colat: 0.28, foldAmp: 0.035, foldFreq: 5.1, hMin: 1.014, hMax: 1.085, seed: 19.7 },
-    { hemi: -1, startPhi: 2.85, spanPhi: 1.50, colat: 0.42, foldAmp: 0.042, foldFreq: 5.5, hMin: 1.012, hMax: 1.089, seed: 21.2 },
-    { hemi: -1, startPhi: 4.30, spanPhi: 1.35, colat: 0.30, foldAmp: 0.038, foldFreq: 6.0, hMin: 1.013, hMax: 1.106, seed: 22.8 },
-    { hemi: -1, startPhi: 5.70, spanPhi: 1.60, colat: 0.36, foldAmp: 0.045, foldFreq: 4.0, hMin: 1.011, hMax: 1.098, seed: 24.5 },
+    // Northern Aurora Borealis — 8 distinct tall drifting 3D curtains (crafted for low-angle grazing side views!)
+    { hemi: 1, startPhi: 0.15, spanPhi: 2.45, colat: 0.34, foldAmp: 0.052, foldFreq: 3.2, hMin: 1.012, hMax: 1.148, seed: 1.13 },
+    { hemi: 1, startPhi: 1.85, spanPhi: 2.05, colat: 0.39, foldAmp: 0.060, foldFreq: 4.1, hMin: 1.013, hMax: 1.126, seed: 2.41 },
+    { hemi: 1, startPhi: 3.10, spanPhi: 2.60, colat: 0.31, foldAmp: 0.048, foldFreq: 3.6, hMin: 1.012, hMax: 1.156, seed: 3.77 },
+    { hemi: 1, startPhi: 4.75, spanPhi: 1.90, colat: 0.37, foldAmp: 0.056, foldFreq: 5.0, hMin: 1.014, hMax: 1.124, seed: 5.19 },
+    { hemi: 1, startPhi: 0.90, spanPhi: 1.50, colat: 0.27, foldAmp: 0.040, foldFreq: 4.5, hMin: 1.015, hMax: 1.116, seed: 6.83 },
+    { hemi: 1, startPhi: 2.65, spanPhi: 1.55, colat: 0.42, foldAmp: 0.044, foldFreq: 5.4, hMin: 1.013, hMax: 1.120, seed: 8.27 },
+    { hemi: 1, startPhi: 4.10, spanPhi: 1.40, colat: 0.29, foldAmp: 0.038, foldFreq: 6.2, hMin: 1.014, hMax: 1.138, seed: 9.61 },
+    { hemi: 1, startPhi: 5.55, spanPhi: 1.65, colat: 0.35, foldAmp: 0.050, foldFreq: 3.8, hMin: 1.012, hMax: 1.132, seed: 11.07 },
+    // Southern Aurora Australis — 8 distinct tall organic curtains
+    { hemi: -1, startPhi: 0.35, spanPhi: 2.45, colat: 0.35, foldAmp: 0.054, foldFreq: 3.4, hMin: 1.012, hMax: 1.150, seed: 13.3 },
+    { hemi: -1, startPhi: 2.05, spanPhi: 2.00, colat: 0.40, foldAmp: 0.058, foldFreq: 4.3, hMin: 1.013, hMax: 1.126, seed: 14.9 },
+    { hemi: -1, startPhi: 3.40, spanPhi: 2.40, colat: 0.32, foldAmp: 0.050, foldFreq: 3.9, hMin: 1.012, hMax: 1.154, seed: 16.4 },
+    { hemi: -1, startPhi: 4.95, spanPhi: 1.85, colat: 0.38, foldAmp: 0.052, foldFreq: 4.8, hMin: 1.014, hMax: 1.122, seed: 18.1 },
+    { hemi: -1, startPhi: 1.15, spanPhi: 1.45, colat: 0.28, foldAmp: 0.038, foldFreq: 5.1, hMin: 1.015, hMax: 1.116, seed: 19.7 },
+    { hemi: -1, startPhi: 2.85, spanPhi: 1.60, colat: 0.42, foldAmp: 0.046, foldFreq: 5.5, hMin: 1.013, hMax: 1.122, seed: 21.2 },
+    { hemi: -1, startPhi: 4.30, spanPhi: 1.45, colat: 0.30, foldAmp: 0.042, foldFreq: 6.0, hMin: 1.014, hMax: 1.140, seed: 22.8 },
+    { hemi: -1, startPhi: 5.70, spanPhi: 1.70, colat: 0.36, foldAmp: 0.048, foldFreq: 4.0, hMin: 1.012, hMax: 1.132, seed: 24.5 },
   ];
 
   // Geomagnetic dipole tilt (~10.8° toward Northern Canada / Greenland)
@@ -704,28 +707,28 @@ export function createAuroraMaterial(): THREE.ShaderMaterial {
         float ndotl = dot(N, normalize(uSunDir));
         float nightVis = mix(1.0, 0.14, smoothstep(-0.22, 0.24, ndotl));
 
-        // Optical column depth: curtains glow richer when viewed tangentially across Earth's curved limb
+        // Optical column depth: curtains glow dramatically richer when viewed tangentially side-on across Earth's limb
         vec3 V = normalize(cameraPosition - vWorldPos);
-        float limbBoost = 0.78 + 0.66 * spow(1.0 - abs(dot(N, V)), 1.45);
+        float limbBoost = 0.72 + 0.88 * spow(1.0 - abs(dot(N, V)), 1.32);
 
         // Refined real-ISS spectral emission palette (natural jade-emerald -> teal -> violet/warm crimson)
-        vec3 lowerPink = vec3(0.78, 0.26, 0.50);
-        vec3 naturalGreen = vec3(0.20, 0.88, 0.52);
-        vec3 aquaTeal = vec3(0.16, 0.70, 0.78);
-        vec3 upperViolet = vec3(0.56, 0.26, 0.74);
-        vec3 upperCrimson = vec3(0.82, 0.24, 0.34);
+        vec3 lowerPink = vec3(0.84, 0.28, 0.56);
+        vec3 naturalGreen = vec3(0.20, 0.90, 0.54);
+        vec3 aquaTeal = vec3(0.16, 0.74, 0.82);
+        vec3 upperViolet = vec3(0.60, 0.28, 0.80);
+        vec3 upperCrimson = vec3(0.86, 0.24, 0.36);
 
-        float energyCrest = smoothstep(0.54, 0.84, swell);
+        float energyCrest = smoothstep(0.50, 0.82, swell);
         vec3 col = mix(naturalGreen, aquaTeal, smoothstep(0.18, 0.50, vNorm));
         vec3 topCol = mix(upperViolet, upperCrimson, energyCrest * 0.72);
-        col = mix(col, topCol, smoothstep(0.42, 0.84, vNorm));
-        col = mix(col, lowerPink, smoothstep(0.14, 0.0, vNorm) * energyCrest * 0.50);
+        col = mix(col, topCol, smoothstep(0.40, 0.82, vNorm));
+        col = mix(col, lowerPink, smoothstep(0.14, 0.0, vNorm) * energyCrest * 0.55);
 
-        float breathe = 0.80 + 0.20 * sin(t * 1.1 + seed + u * 5.0);
-        float alpha = endFade * patchMask * rays * verticalProfile * nightVis * limbBoost * breathe * uIntensity * 0.78;
+        float breathe = 0.82 + 0.18 * sin(t * 1.1 + seed + u * 5.0);
+        float alpha = endFade * patchMask * rays * verticalProfile * nightVis * limbBoost * breathe * uIntensity * 0.84;
         if (alpha < 0.003) discard;
 
-        gl_FragColor = vec4(clamp(col * alpha * 1.48, vec3(0.0), vec3(4.0)), clamp(alpha, 0.0, 0.94));
+        gl_FragColor = vec4(clamp(col * alpha * 1.56, vec3(0.0), vec3(4.0)), clamp(alpha, 0.0, 0.94));
         ${LOGDEPTH_FRAG}
       }
     `,
