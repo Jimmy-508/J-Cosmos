@@ -51,6 +51,9 @@ export class CameraController {
 
   private camWorld: Vec3D = { x: 0, y: 0, z: 10 };
   private lookWorld: Vec3D = { x: 0, y: 0, z: 0 };
+  /** User-driven screen-space pan offset relative to focused body anchor (reset on double-tap/double-click) */
+  private panOffset: Vec3D = { x: 0, y: 0, z: 0 };
+  private targetPanOffset: Vec3D = { x: 0, y: 0, z: 0 };
   /** Preserves intentional off-center look offset during QA/verification stills until user flies elsewhere */
   private customLookOffset: Vec3D | null = null;
 
@@ -64,13 +67,20 @@ export class CameraController {
   private flightEndRadius = 5.6;
 
   private isDragging = false;
+  private isPanning = false;
+  private hadMultiTouchOrPan = false;
   private pointerDownPos = { x: 0, y: 0 };
   private lastPointerPos = { x: 0, y: 0 };
   private activePointers = new Map<number, { x: number; y: number }>();
   private lastPinchDist = 0;
+  private lastPinchMid = { x: 0, y: 0 };
   private dragMoved = false;
+  private lastTapTimeMs = 0;
+  private lastTapPos = { x: 0, y: 0 };
+  private lastTapPointerType = '';
 
   private onBodyClick?: (clientX: number, clientY: number) => void;
+  private onDoubleActivate?: (clientX: number, clientY: number, pointerType: string) => void;
   private onUserTakeover?: () => void;
 
   private domElement: HTMLElement;
@@ -80,11 +90,13 @@ export class CameraController {
     domElement: HTMLElement,
     callbacks: {
       onBodyClick?: (clientX: number, clientY: number) => void;
+      onDoubleActivate?: (clientX: number, clientY: number, pointerType: string) => void;
       onUserTakeover?: () => void;
     },
   ) {
     this.domElement = domElement;
     this.onBodyClick = callbacks.onBodyClick;
+    this.onDoubleActivate = callbacks.onDoubleActivate;
     this.onUserTakeover = callbacks.onUserTakeover;
     this.viewportAspect = Math.max(0.3, domElement.clientWidth / Math.max(1, domElement.clientHeight));
     const baseFov = this.getFreeBaseFov();
@@ -122,6 +134,24 @@ export class CameraController {
 
   public getFloatingOrigin(): Vec3D {
     return this.lookWorld;
+  }
+
+  public getPanOffset(): Vec3D {
+    return { ...this.panOffset };
+  }
+
+  /**
+   * Smoothly resets pan offset, zoom, and framing of the currently focused body (or overview)
+   * without touching TimeEngine or astronomical positions!
+   */
+  public resetView(frame: EphemerisFrame, scaleMode: ScaleMode): void {
+    this.panOffset = { x: 0, y: 0, z: 0 };
+    this.targetPanOffset = { x: 0, y: 0, z: 0 };
+    if (this.focusBody) {
+      this.flyToBody(this.focusBody, frame, 1.05);
+    } else {
+      this.flyToOverview(frame, scaleMode, 1.15);
+    }
   }
 
   /**
@@ -228,7 +258,9 @@ export class CameraController {
     this.syncSphericalFromPose();
   }
 
-  public flyToBody(id: BodyId, frame: EphemerisFrame): void {
+  public flyToBody(id: BodyId, frame: EphemerisFrame, durationSec = 2.1): void {
+    this.panOffset = { x: 0, y: 0, z: 0 };
+    this.targetPanOffset = { x: 0, y: 0, z: 0 };
     this.customLookOffset = null;
     this.customFov = null;
     this.customUp = null;
@@ -263,12 +295,14 @@ export class CameraController {
     this.flightEndPhi = id === 'saturn' ? 1.18 : 1.30;
     this.flightEndRadius = target.worldRadius * baseMult * aspectK;
     this.flightElapsed = 0;
-    this.flightDuration = 2.1;
+    this.flightDuration = durationSec;
     this.focusBody = id;
     this.mode = 'transition';
   }
 
-  public flyToOverview(frame: EphemerisFrame, scaleMode: ScaleMode): void {
+  public flyToOverview(frame: EphemerisFrame, scaleMode: ScaleMode, durationSec = 2.4): void {
+    this.panOffset = { x: 0, y: 0, z: 0 };
+    this.targetPanOffset = { x: 0, y: 0, z: 0 };
     this.customLookOffset = null;
     this.customFov = null;
     this.customUp = null;
@@ -285,7 +319,7 @@ export class CameraController {
     this.flightEndPhi = 0.92;
     this.flightEndRadius = (scaleMode === 'viewing' ? 235 : 52000) * aspectK;
     this.flightElapsed = 0;
-    this.flightDuration = 2.4;
+    this.flightDuration = durationSec;
     this.focusBody = null;
     this.anchorWorld = { ...frame.sun.worldPos };
     this.mode = 'transition';
@@ -318,6 +352,8 @@ export class CameraController {
 
   public enterAutoRoam(forcedShotId?: string, instantStart = false): void {
     if (this.mode === 'roam' && !forcedShotId) return;
+    this.panOffset = { x: 0, y: 0, z: 0 };
+    this.targetPanOffset = { x: 0, y: 0, z: 0 };
     this.customLookOffset = null;
     this.customFov = null;
     this.customUp = null;
@@ -370,6 +406,12 @@ export class CameraController {
           z: this.customLookOffset.z * ratio,
         };
       }
+      this.panOffset = { x: this.panOffset.x * ratio, y: this.panOffset.y * ratio, z: this.panOffset.z * ratio };
+      this.targetPanOffset = {
+        x: this.targetPanOffset.x * ratio,
+        y: this.targetPanOffset.y * ratio,
+        z: this.targetPanOffset.z * ratio,
+      };
     } else {
       const oldDist = Math.max(1e-6, Math.hypot(oldFrame.earth.worldPos.x, oldFrame.earth.worldPos.y, oldFrame.earth.worldPos.z));
       const newDist = Math.max(1e-6, Math.hypot(newFrame.earth.worldPos.x, newFrame.earth.worldPos.y, newFrame.earth.worldPos.z));
@@ -379,6 +421,12 @@ export class CameraController {
       this.flightEndRadius *= ratio;
       this.camWorld = { x: this.camWorld.x * ratio, y: this.camWorld.y * ratio, z: this.camWorld.z * ratio };
       this.lookWorld = { x: this.lookWorld.x * ratio, y: this.lookWorld.y * ratio, z: this.lookWorld.z * ratio };
+      this.panOffset = { x: this.panOffset.x * ratio, y: this.panOffset.y * ratio, z: this.panOffset.z * ratio };
+      this.targetPanOffset = {
+        x: this.targetPanOffset.x * ratio,
+        y: this.targetPanOffset.y * ratio,
+        z: this.targetPanOffset.z * ratio,
+      };
     }
   }
 
@@ -477,7 +525,22 @@ export class CameraController {
     } else {
       const center = this.focusBody ? frame[this.focusBody].worldPos : frame.sun.worldPos;
       const bodyR = this.focusBody ? frame[this.focusBody].worldRadius : 10;
-      const desiredLook = this.customLookOffset
+
+      // Clamp pan offset to a generous but safe radius around the focused anchor
+      const maxPan = Math.max(this.radius * 3.5, bodyR * 12);
+      const targetPanLen = Math.hypot(this.targetPanOffset.x, this.targetPanOffset.y, this.targetPanOffset.z);
+      if (targetPanLen > maxPan) {
+        const s = maxPan / targetPanLen;
+        this.targetPanOffset.x *= s;
+        this.targetPanOffset.y *= s;
+        this.targetPanOffset.z *= s;
+      }
+      const panDamp = 1 - Math.exp(-12.0 * dt);
+      this.panOffset.x += (this.targetPanOffset.x - this.panOffset.x) * panDamp;
+      this.panOffset.y += (this.targetPanOffset.y - this.panOffset.y) * panDamp;
+      this.panOffset.z += (this.targetPanOffset.z - this.panOffset.z) * panDamp;
+
+      const baseLook = this.customLookOffset
         ? {
             x: center.x + this.customLookOffset.x,
             y: center.y + this.customLookOffset.y,
@@ -486,6 +549,12 @@ export class CameraController {
         : this.focusBody
           ? this.computeResponsiveAnchor(center, bodyR)
           : center;
+
+      const desiredLook: Vec3D = {
+        x: baseLook.x + this.panOffset.x,
+        y: baseLook.y + this.panOffset.y,
+        z: baseLook.z + this.panOffset.z,
+      };
 
       const minR = this.focusBody
         ? bodyR * (this.focusBody === 'sun' ? 1.8 : 1.38)
@@ -502,7 +571,7 @@ export class CameraController {
       this.phi += (this.targetPhi - this.phi) * damp;
       this.radius += (this.targetRadius - this.radius) * damp;
 
-      const anchorDamp = 1 - Math.exp(-5.5 * dt);
+      const anchorDamp = 1 - Math.exp(-9.5 * dt);
       this.anchorWorld = { ...center };
       this.lookWorld.x += (desiredLook.x - this.lookWorld.x) * anchorDamp;
       this.lookWorld.y += (desiredLook.y - this.lookWorld.y) * anchorDamp;
@@ -580,19 +649,74 @@ export class CameraController {
     };
   }
 
+  /**
+   * Translates the camera target in exact 1:1 screen-space world units so two-finger touch
+   * or dual-button / right-click mouse panning feels directly locked to the user's hand!
+   */
+  private applyScreenPan(dxPx: number, dyPx: number): void {
+    const fx = this.lookWorld.x - this.camWorld.x;
+    const fy = this.lookWorld.y - this.camWorld.y;
+    const fz = this.lookWorld.z - this.camWorld.z;
+    const fLen = Math.hypot(fx, fy, fz);
+    if (fLen < 1e-6) return;
+    const fwdX = fx / fLen;
+    const fwdY = fy / fLen;
+    const fwdZ = fz / fLen;
+
+    // camRight = normalize(cross(fwd, currentUp))
+    let rx = fwdY * this.currentUp.z - fwdZ * this.currentUp.y;
+    let ry = fwdZ * this.currentUp.x - fwdX * this.currentUp.z;
+    let rz = fwdX * this.currentUp.y - fwdY * this.currentUp.x;
+    const rLen = Math.hypot(rx, ry, rz);
+    if (rLen < 1e-6) return;
+    rx /= rLen;
+    ry /= rLen;
+    rz /= rLen;
+
+    // camUp = normalize(cross(camRight, fwd))
+    const ux = ry * fwdZ - rz * fwdY;
+    const uy = rz * fwdX - rx * fwdZ;
+    const uz = rx * fwdY - ry * fwdX;
+
+    const vh = Math.max(1, this.domElement.clientHeight);
+    const visH = 2.0 * this.radius * Math.tan(THREE.MathUtils.degToRad(this.currentFov * 0.5));
+    const worldPerPx = visH / vh;
+
+    // Grab-and-drag feel: dragging right shifts look target left so the scene moves right with the pointer
+    this.targetPanOffset.x += (-dxPx * rx + dyPx * ux) * worldPerPx;
+    this.targetPanOffset.y += (-dxPx * ry + dyPx * uy) * worldPerPx;
+    this.targetPanOffset.z += (-dxPx * rz + dyPx * uz) * worldPerPx;
+  }
+
+  private handleContextMenu = (e: MouseEvent) => {
+    e.preventDefault();
+  };
+
   private handlePointerDown = (e: PointerEvent) => {
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
-    this.domElement.setPointerCapture?.(e.pointerId);
+    if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1 && e.button !== 2) return;
+    try {
+      this.domElement.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore synthetic or already-released pointer capture errors
+    }
     this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    const mouseDualOrAltPan =
+      e.pointerType === 'mouse' && ((e.buttons & 3) === 3 || (e.buttons & 2) !== 0 || (e.buttons & 4) !== 0);
 
     if (this.activePointers.size === 1) {
       this.isDragging = true;
+      this.isPanning = mouseDualOrAltPan;
+      this.hadMultiTouchOrPan = mouseDualOrAltPan;
       this.dragMoved = false;
       this.pointerDownPos = { x: e.clientX, y: e.clientY };
       this.lastPointerPos = { x: e.clientX, y: e.clientY };
     } else if (this.activePointers.size === 2) {
+      this.hadMultiTouchOrPan = true;
+      this.isPanning = true;
       const pts = Array.from(this.activePointers.values());
       this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      this.lastPinchMid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
     }
     this.onUserTakeover?.();
   };
@@ -601,15 +725,33 @@ export class CameraController {
     if (!this.activePointers.has(e.pointerId)) return;
     this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
+    // Two-finger touch: simultaneous pinch-zoom + two-finger screen panning!
     if (this.activePointers.size === 2) {
       const pts = Array.from(this.activePointers.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const mid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+
+      if (this.mode === 'transition') {
+        this.mode = 'free';
+      }
+      this.customLookOffset = null;
+      this.customFov = null;
+      this.customUp = null;
+
       if (this.lastPinchDist > 1) {
         const factor = this.lastPinchDist / Math.max(dist, 1);
         this.targetRadius *= THREE.MathUtils.clamp(factor, 0.85, 1.18);
       }
+      const panDx = mid.x - this.lastPinchMid.x;
+      const panDy = mid.y - this.lastPinchMid.y;
+      if (Math.hypot(panDx, panDy) > 0.25) {
+        this.applyScreenPan(panDx, panDy);
+      }
+
       this.lastPinchDist = dist;
+      this.lastPinchMid = mid;
       this.dragMoved = true;
+      this.hadMultiTouchOrPan = true;
       return;
     }
 
@@ -617,6 +759,16 @@ export class CameraController {
     const dx = e.clientX - this.lastPointerPos.x;
     const dy = e.clientY - this.lastPointerPos.y;
     this.lastPointerPos = { x: e.clientX, y: e.clientY };
+
+    // Mouse dual-button (Left+Right = buttons & 3 === 3) OR right/middle drag -> PAN!
+    const wantMousePan =
+      e.pointerType === 'mouse' && ((e.buttons & 3) === 3 || (e.buttons & 2) !== 0 || (e.buttons & 4) !== 0);
+    if (wantMousePan) {
+      this.isPanning = true;
+      this.hadMultiTouchOrPan = true;
+    } else if (e.pointerType === 'mouse' && (e.buttons & 1) === 1) {
+      this.isPanning = false;
+    }
 
     if (Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y) > 5) {
       this.dragMoved = true;
@@ -628,21 +780,61 @@ export class CameraController {
       }
     }
 
-    const sensitivity = this.viewportAspect < 0.85 ? 0.0068 : 0.0052;
-    this.targetTheta += dx * sensitivity;
-    this.targetPhi -= dy * sensitivity;
+    if (this.isPanning) {
+      this.applyScreenPan(dx, dy);
+    } else {
+      const sensitivity = this.viewportAspect < 0.85 ? 0.0068 : 0.0052;
+      this.targetTheta += dx * sensitivity;
+      this.targetPhi -= dy * sensitivity;
+    }
   };
 
   private handlePointerUp = (e: PointerEvent) => {
+    // If another mouse button is still held (e.g., releasing right button while holding left after dual-button pan),
+    // stay in drag cleanly without triggering a click or jump!
+    if (e.pointerType === 'mouse' && e.buttons !== 0) {
+      this.lastPointerPos = { x: e.clientX, y: e.clientY };
+      this.isPanning = (e.buttons & 3) === 3 || (e.buttons & 2) !== 0 || (e.buttons & 4) !== 0;
+      return;
+    }
+
     this.activePointers.delete(e.pointerId);
     if (this.activePointers.size < 2) {
       this.lastPinchDist = 0;
+      if (this.activePointers.size === 1) {
+        const remaining = Array.from(this.activePointers.values())[0];
+        this.lastPointerPos = { x: remaining.x, y: remaining.y };
+        this.isPanning = false;
+      }
     }
     if (this.activePointers.size === 0) {
-      if (this.isDragging && !this.dragMoved) {
-        this.onBodyClick?.(e.clientX, e.clientY);
+      const wasCleanSingleClick =
+        this.isDragging &&
+        !this.dragMoved &&
+        !this.hadMultiTouchOrPan &&
+        (e.pointerType !== 'mouse' || e.button === 0);
+
+      if (wasCleanSingleClick) {
+        const now = performance.now();
+        const distFromLastTap = Math.hypot(e.clientX - this.lastTapPos.x, e.clientY - this.lastTapPos.y);
+        const maxTapDist = e.pointerType === 'mouse' ? 22 : 34;
+        if (
+          now - this.lastTapTimeMs <= 340 &&
+          distFromLastTap <= maxTapDist &&
+          this.lastTapPointerType === e.pointerType
+        ) {
+          this.lastTapTimeMs = 0;
+          this.onDoubleActivate?.(e.clientX, e.clientY, e.pointerType);
+        } else {
+          this.lastTapTimeMs = now;
+          this.lastTapPos = { x: e.clientX, y: e.clientY };
+          this.lastTapPointerType = e.pointerType;
+          this.onBodyClick?.(e.clientX, e.clientY);
+        }
       }
       this.isDragging = false;
+      this.isPanning = false;
+      this.hadMultiTouchOrPan = false;
     }
   };
 
@@ -658,6 +850,7 @@ export class CameraController {
   };
 
   private attachEvents(): void {
+    this.domElement.addEventListener('contextmenu', this.handleContextMenu);
     this.domElement.addEventListener('pointerdown', this.handlePointerDown);
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
@@ -666,6 +859,7 @@ export class CameraController {
   }
 
   public dispose(): void {
+    this.domElement.removeEventListener('contextmenu', this.handleContextMenu);
     this.domElement.removeEventListener('pointerdown', this.handlePointerDown);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);

@@ -153,6 +153,7 @@ export class CosmosEngine {
 
     this.cameraController = new CameraController(this.renderer.domElement, {
       onBodyClick: (cx, cy) => this.handleCanvasClick(cx, cy),
+      onDoubleActivate: (cx, cy, pointerType) => this.handleCanvasDoubleActivate(cx, cy, pointerType),
       onUserTakeover: () => this.handleUserActivity(),
     });
     this.cameraController.setViewportAspect(aspect);
@@ -294,6 +295,7 @@ export class CosmosEngine {
           },
           orbitsVisible: this.solarSystem.isOrbitsVisible(),
           cameraFov: this.camera.fov,
+          panOffset: this.cameraController.getPanOffset(),
           drawCalls: this.renderer.info.render.calls,
           triangles: this.renderer.info.render.triangles,
           memoryGeometries: this.renderer.info.memory.geometries,
@@ -309,6 +311,7 @@ export class CosmosEngine {
         this.playFeaturedScene(scene),
       flyTo: (id: BodyId) => this.flyToBody(id),
       flyToOverview: () => this.flyToOverview(),
+      resetView: () => this.resetView(),
       triggerIdleRoam: (shotId?: string) => {
         this.cameraController.enterAutoRoam(shotId);
         this.solarSystem.setOrbitsVisible(false);
@@ -390,6 +393,12 @@ export class CosmosEngine {
     this.callbacks.onFocusChange(null);
   }
 
+  public resetView(): void {
+    this.idleDetector.notifyActivity();
+    this.cameraController.resetView(this.latestFrame, this.settings.scaleMode);
+    this.solarSystem.setOrbitsVisible(this.settings.showOrbits);
+  }
+
   public playFeaturedScene(scene: 'earth-sunrise' | 'earth-aurora-dawn' | 'earth-aurora'): void {
     const shotId =
       scene === 'earth-sunrise'
@@ -424,9 +433,35 @@ export class CosmosEngine {
     const hits = this.raycaster.intersectObjects(this.solarSystem.hitMeshes, false);
     if (hits.length > 0) {
       const id = hits[0].object.userData.bodyId as BodyId | undefined;
-      if (id) {
+      if (id && id !== this.cameraController.getFocusBody()) {
         this.flyToBody(id);
       }
+    }
+  }
+
+  /**
+   * Resets the current view cleanly on:
+   * - Double-click left mouse button anywhere on the canvas
+   * - Double-tap on empty space (touch/pen), preserving single/double tap on other bodies
+   */
+  private handleCanvasDoubleActivate(
+    clientX: number,
+    clientY: number,
+    pointerType: string,
+  ): void {
+    if (pointerType === 'mouse') {
+      this.resetView();
+      return;
+    }
+
+    // Touch / pen: trigger view reset when double-tapping empty space
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.solarSystem.hitMeshes, false);
+    if (hits.length === 0) {
+      this.resetView();
     }
   }
 
