@@ -17,12 +17,17 @@ interface SettingsPanelProps {
 }
 
 const QUALITY_LABELS: Array<{ id: QualityTier; label: string }> = [
-  { id: 'low', label: '低' },
-  { id: 'medium', label: '中' },
-  { id: 'high', label: '高' },
-  { id: 'ultra', label: '極致' },
   { id: 'auto', label: '自動' },
+  { id: 'ultra', label: '極致' },
+  { id: 'balanced', label: '平衡' },
+  { id: 'power-saver', label: '省電' },
 ];
+
+const RESOLVED_QUALITY_ZH: Record<string, string> = {
+  ultra: '極致',
+  balanced: '平衡',
+  'power-saver': '省電',
+};
 
 const CLOCK_POSITIONS: Array<{ id: ClockPosition; label: string }> = [
   { id: 'top-left', label: '左上' },
@@ -58,7 +63,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       <div className="popover-title">
         <span>系統與視覺設定</span>
         <span style={{ fontSize: 10.5, opacity: 0.72 }}>
-          即時 {stats.fps} FPS · 畫質 {stats.resolvedQuality.toUpperCase()}
+          即時 {stats.fps} FPS · {RESOLVED_QUALITY_ZH[stats.resolvedQuality] ?? stats.resolvedQuality}
+          {stats.resolutionScale && stats.resolutionScale < 0.99
+            ? ` · ${Math.round(stats.resolutionScale * 100)}%`
+            : ''}
         </span>
       </div>
 

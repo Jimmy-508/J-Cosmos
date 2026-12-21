@@ -517,7 +517,7 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
     focusBody: 'earth',
     isEarthHero: true,
     isIntimateCloseup: true,
-    durationSec: 44,
+    durationSec: 48,
     transitionSec: 5.5,
     desktopFov: 38,
     portraitFov: 47,
@@ -532,7 +532,7 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
     focusBody: 'earth',
     isEarthHero: true,
     isIntimateCloseup: true,
-    durationSec: 46,
+    durationSec: 50,
     transitionSec: 5.8,
     desktopFov: 39,
     portraitFov: 47,
@@ -547,7 +547,7 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
     focusBody: 'earth',
     isEarthHero: true,
     isIntimateCloseup: true,
-    durationSec: 32,
+    durationSec: 36,
     transitionSec: 5.8,
     desktopFov: 38,
     portraitFov: 46,
@@ -670,8 +670,8 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
     subtitleZh: '低空月球前景 · 遠望深空中的蔚藍地球',
     focusBody: 'moon',
     isEarthHero: false,
-    durationSec: 26,
-    transitionSec: 6.5,
+    durationSec: 30,
+    transitionSec: 6.2,
     desktopFov: 36,
     portraitFov: 44,
     evaluate(frame, t, _scale, aspect) {
@@ -714,8 +714,8 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
     subtitleZh: '前向散射冰環 · 偏心剪影與星體投影',
     focusBody: 'saturn',
     isEarthHero: false,
-    durationSec: 28,
-    transitionSec: 7.0,
+    durationSec: 32,
+    transitionSec: 6.6,
     desktopFov: 38,
     portraitFov: 46,
     evaluate(frame, t, _scale, aspect) {
@@ -782,8 +782,8 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
     subtitleZh: '衛星前景層次 · 巨行星風暴雲帶',
     focusBody: 'jupiter',
     isEarthHero: false,
-    durationSec: 26,
-    transitionSec: 6.5,
+    durationSec: 30,
+    transitionSec: 6.2,
     desktopFov: 37,
     portraitFov: 45,
     evaluate(frame, t, _scale, aspect, seed) {
@@ -860,8 +860,8 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
     subtitleZh: '廣角巡航 · 銀河光帶與星際空間層次',
     focusBody: 'solar-system',
     isEarthHero: false,
-    durationSec: 26,
-    transitionSec: 7.0,
+    durationSec: 15,
+    transitionSec: 5.8,
     desktopFov: 48,
     portraitFov: 54,
     evaluate(frame, t, scaleMode, aspect) {
@@ -903,6 +903,7 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
 export class CinematicDirector {
   private active = false;
   private currentShotIndex = 0;
+  private preplannedNextIndex: number | null = null;
   private shotElapsed = 0;
   private shotSeed = 0.5;
   private recentHistory: number[] = [];
@@ -941,6 +942,21 @@ export class CinematicDirector {
     if (!this.active) return 0;
     const s = CINEMATIC_SHOTS[this.currentShotIndex];
     return Math.min(1, this.shotElapsed / Math.max(0.01, s.durationSec));
+  }
+
+  /**
+   * Pre-selects and returns the upcoming shot's focus body ~6s before transition so CosmosEngine
+   * can warm textures/LOD proactively and eliminate scene-switch frame spikes!
+   */
+  public peekUpcomingFocusBody(): BodyId | null {
+    if (!this.active) return null;
+    const s = CINEMATIC_SHOTS[this.currentShotIndex];
+    if (s.durationSec - this.shotElapsed > 6.5) return null;
+    if (this.preplannedNextIndex === null) {
+      this.preplannedNextIndex = this.pickNextShotIndex();
+    }
+    const fb = CINEMATIC_SHOTS[this.preplannedNextIndex].focusBody;
+    return fb === 'solar-system' || fb === 'deep-space' ? null : fb;
   }
 
   public start(
@@ -983,6 +999,7 @@ export class CinematicDirector {
     }
 
     this.recordHistory(this.currentShotIndex);
+    this.preplannedNextIndex = null;
     this.transitionDuration = instantStart
       ? 0.01
       : Math.min(4.6, CINEMATIC_SHOTS[this.currentShotIndex].transitionSec);
@@ -1066,7 +1083,8 @@ export class CinematicDirector {
       this.fromTarget = { ...outTarget };
       this.fromFov = outFov;
       this.fromUp = { ...outUp };
-      this.currentShotIndex = this.pickNextShotIndex();
+      this.currentShotIndex = this.preplannedNextIndex ?? this.pickNextShotIndex();
+      this.preplannedNextIndex = null;
       this.recordHistory(this.currentShotIndex);
       this.shotElapsed = 0;
       this.transitionElapsed = 0;

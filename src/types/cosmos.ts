@@ -16,8 +16,8 @@ export type BodyId =
 
 export type ScaleMode = 'viewing' | 'astronomical';
 
-export type QualityTier = 'low' | 'medium' | 'high' | 'ultra' | 'auto';
-export type ResolvedQuality = 'low' | 'medium' | 'high' | 'ultra';
+export type QualityTier = 'auto' | 'ultra' | 'balanced' | 'power-saver';
+export type ResolvedQuality = 'power-saver' | 'balanced' | 'ultra';
 
 export type FpsLimit = 60 | 30;
 
@@ -150,6 +150,8 @@ export interface ProjectedLabel {
 
 export interface RuntimeStats {
   fps: number;
+  p95FrameMs?: number;
+  resolutionScale?: number;
   resolvedQuality: ResolvedQuality;
   cameraMode: CameraMode;
   activeRoamScene: RoamSceneInfo | null;

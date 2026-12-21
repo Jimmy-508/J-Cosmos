@@ -75,8 +75,8 @@ if (
 }
 console.log('[PASS] Sun occlusion & emergence curves physically verified for Sunrise + Aurora Dawn (Desktop + Portrait).\n');
 
-console.log('=== 2. 30-Minute (108,000 Frames @ 60 FPS) Continuous Auto-Roam Soak ===');
-const TOTAL_SECONDS = 1800;
+console.log('=== 2. 60-Minute (216,000 Frames @ 60 FPS) Continuous Auto-Roam Soak ===');
+const TOTAL_SECONDS = 3600;
 const FPS = 60;
 const DT = 1 / FPS;
 const TOTAL_FRAMES = TOTAL_SECONDS * FPS;
@@ -102,10 +102,13 @@ let realTimeViolations = 0;
 const memStartMB = process.memoryUsage().heapUsed / (1024 * 1024);
 const t0 = performance.now();
 
+// Sample ephemeris at 10 Hz (matching V1.5 production cadence) while running camera/roam at full 60 FPS!
 let cachedFrame = initialFrame;
 for (let i = 0; i < TOTAL_FRAMES; i++) {
-  const simMs = startDate.getTime() + i * (1000 / FPS);
-  cachedFrame = computeEphemerisFrame(new Date(simMs), 'viewing');
+  if (i % 6 === 0) {
+    const simMs = startDate.getTime() + i * (1000 / FPS);
+    cachedFrame = computeEphemerisFrame(new Date(simMs), 'viewing');
+  }
 
   const snap = timeEngine.getSnapshot();
   if (!snap.isRealTime || snap.timeScale !== 1 || snap.isPaused) {

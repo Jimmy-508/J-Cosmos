@@ -41,10 +41,39 @@ import {
 } from '../shaders/spaceBackground';
 import {
   createSunCoronaMaterial,
-  createSunFlareMaterial,
   createSunPhotosphereMaterial,
 } from '../shaders/sunShader';
+import type { QualityProfile } from '../perf/AdaptiveQualityManager';
 import { MeteorSystem } from './MeteorSystem';
+
+/**
+ * Pre-allocated 29-point Eddington-Barbier limb-darkened concentric disk quadrature
+ * for computing the exact luminance-weighted centroid of a partially eclipsed Sun
+ * across ALL occluding bodies (Earth, Moon, Jupiter, Saturn, etc.) with ZERO per-frame GC!
+ */
+interface DiskSample {
+  u: number;
+  v: number;
+  w: number;
+}
+const SUN_DISK_SAMPLES: DiskSample[] = (() => {
+  const pts: DiskSample[] = [{ u: 0, v: 0, w: 1.0 }];
+  const rings = [
+    { r: 0.42, count: 8 },
+    { r: 0.76, count: 12 },
+    { r: 0.94, count: 8 },
+  ];
+  for (const ring of rings) {
+    // Physical solar limb darkening weighting: pow(1 - r^2, 0.30)
+    const mu = Math.sqrt(Math.max(0.02, 1 - ring.r * ring.r));
+    const w = Math.pow(mu, 0.30);
+    for (let i = 0; i < ring.count; i++) {
+      const a = (i / ring.count) * Math.PI * 2 + ring.r * 0.5;
+      pts.push({ u: Math.cos(a) * ring.r, v: Math.sin(a) * ring.r, w });
+    }
+  }
+  return pts;
+})();
 
 export interface CelestialNode {
   id: BodyId;
@@ -101,12 +130,12 @@ export class SolarSystem {
 
   private sunPhotoMat!: THREE.ShaderMaterial;
   private sunCoronaMat!: THREE.ShaderMaterial;
-  private sunFlareMat!: THREE.ShaderMaterial;
-  private sunFlareMesh!: THREE.Mesh;
 
   private earthSurfaceMat!: THREE.ShaderMaterial;
   private earthCloudMat!: THREE.ShaderMaterial;
+  private earthCloudMesh!: THREE.Mesh;
   private earthAtmosMat!: THREE.ShaderMaterial;
+  private earthAtmosMesh!: THREE.Mesh;
   private earthAuroraMat!: THREE.ShaderMaterial;
   private earthAuroraMesh!: THREE.Mesh;
 
@@ -121,6 +150,8 @@ export class SolarSystem {
   private currentScaleMode: ScaleMode = 'viewing';
   private lastOrbitDateMs = 0;
   public lastSunVisibility = 1.0;
+  public lastSunCrescentTightness = 0.0;
+  public readonly lastVisibleSunPos = new THREE.Vector3();
   public lastSunRenderRadius = 10.0;
   private smoothedSunRenderR = 10.0;
   private sunRenderRInitialized = false;
@@ -130,7 +161,12 @@ export class SolarSystem {
   private readonly _vToSun = new THREE.Vector3();
   private readonly _vToOcc = new THREE.Vector3();
   private readonly _vPole = new THREE.Vector3();
-  private readonly _vSunToCam = new THREE.Vector3();
+  private readonly _vTanRight = new THREE.Vector3();
+  private readonly _vTanUp = new THREE.Vector3();
+  private readonly _vSampleDir = new THREE.Vector3();
+  private readonly _vCentroid = new THREE.Vector3();
+  private readonly _occDirs: THREE.Vector3[] = Array.from({ length: 14 }, () => new THREE.Vector3());
+  private readonly _occCosAlpha = new Float64Array(14);
 
   constructor(private readonly textures: TextureManager) {
     this.sunLight = new THREE.PointLight('#fff0dc', 1.45, 0, 0);
@@ -211,16 +247,6 @@ export class SolarSystem {
     const coronaMesh = new THREE.Mesh(coronaGeo, this.sunCoronaMat);
     node.root.add(coronaMesh);
     node.extras.push(coronaMesh);
-
-    // Depth-tested solar glare billboard (positioned just outside Sun's front hemisphere toward camera,
-    // NEVER in front of Earth or any planet -> 100% immune to light piercing!)
-    const flareGeo = new THREE.PlaneGeometry(1, 1);
-    this.sunFlareMat = createSunFlareMaterial();
-    this.sunFlareMesh = new THREE.Mesh(flareGeo, this.sunFlareMat);
-    this.sunFlareMesh.renderOrder = 22;
-    this.sunFlareMesh.frustumCulled = false;
-    this.root.add(this.sunFlareMesh);
-    node.extras.push(this.sunFlareMesh);
   }
 
   private buildEarth(): void {
@@ -243,20 +269,20 @@ export class SolarSystem {
     // Independent drifting cloud layer
     const cloudGeo = new THREE.SphereGeometry(1.0085, 84, 58);
     this.earthCloudMat = createEarthCloudMaterial(cloudTex, nightTex);
-    const cloudMesh = new THREE.Mesh(cloudGeo, this.earthCloudMat);
-    node.bodyMesh.add(cloudMesh);
-    node.extras.push(cloudMesh);
+    this.earthCloudMesh = new THREE.Mesh(cloudGeo, this.earthCloudMat);
+    node.bodyMesh.add(this.earthCloudMesh);
+    node.extras.push(this.earthCloudMesh);
 
-    // V1.1 Multi-band optical-path Rayleigh + Mie Earth Atmosphere Shell (outer radius 1.072 R)
+    // Multi-band optical-path Rayleigh + Mie Earth Atmosphere Shell (outer radius 1.072 R)
     const atmosGeo = new THREE.SphereGeometry(1.072, 72, 54);
     this.earthAtmosMat = createEarthAtmosphereMaterial();
-    const atmosMesh = new THREE.Mesh(atmosGeo, this.earthAtmosMat);
-    atmosMesh.renderOrder = 12;
-    node.root.add(atmosMesh);
-    node.extras.push(atmosMesh);
+    this.earthAtmosMesh = new THREE.Mesh(atmosGeo, this.earthAtmosMat);
+    this.earthAtmosMesh.renderOrder = 12;
+    node.root.add(this.earthAtmosMesh);
+    node.extras.push(this.earthAtmosMesh);
     this.atmosMats.set('earth', this.earthAtmosMat);
 
-    // V1.1 Living 16-curtain organic North & South Polar Aurora
+    // Living 16-curtain organic North & South Polar Aurora
     const auroraGeo = createAuroraGeometry(1.0);
     this.earthAuroraMat = createAuroraMaterial();
     this.earthAuroraMesh = new THREE.Mesh(auroraGeo, this.earthAuroraMat);
@@ -604,25 +630,36 @@ export class SolarSystem {
     }
   }
 
-  public applyQuality(quality: ResolvedQuality, focusBody: BodyId | null): void {
-    this.textures.setQuality(quality);
-    this.asteroidBelt.mesh.count =
-      quality === 'low' ? 500 : quality === 'medium' ? 1100 : quality === 'high' ? 1700 : 2200;
-    this.earthAuroraMesh.visible = true;
-    this.earthAuroraMat.uniforms.uIntensity.value = quality === 'low' ? 0.82 : 1.08;
+  public applyQuality(
+    quality: ResolvedQuality,
+    focusBody: BodyId | null,
+    profile?: QualityProfile,
+  ): void {
+    const allowUltra = profile ? profile.allowUltraTextures : quality === 'ultra';
+    this.textures.setQuality(quality, allowUltra);
+    this.asteroidBelt.mesh.count = profile
+      ? profile.asteroidCount
+      : quality === 'power-saver'
+        ? 550
+        : quality === 'balanced'
+          ? 1400
+          : 2200;
+    if (profile) {
+      this.starfield.geometry.setDrawRange(0, profile.starCount);
+    }
+    this.earthAuroraMat.uniforms.uIntensity.value = quality === 'power-saver' ? 0.96 : 1.08;
 
-    if (quality === 'ultra') {
-      this.textures.requestUltraUpgrade('milky_way', quality);
-    }
-    if (focusBody === 'earth' || focusBody === null) {
-      this.textures.requestUltraUpgrade('earth_day', quality);
-      this.textures.requestUltraUpgrade('earth_night', quality);
-      if (quality === 'ultra') {
-        this.textures.requestUltraUpgrade('earth_clouds', quality);
+    // 8K hero textures load ONLY on Desktop Ultra — keeps mobile VRAM lean & stutter-free!
+    if (allowUltra && quality === 'ultra') {
+      this.textures.requestUltraUpgrade('milky_way', quality, true);
+      if (focusBody === 'earth' || focusBody === null) {
+        this.textures.requestUltraUpgrade('earth_day', quality, true);
+        this.textures.requestUltraUpgrade('earth_night', quality, true);
+        this.textures.requestUltraUpgrade('earth_clouds', quality, true);
       }
-    }
-    if (focusBody === 'moon' && quality === 'ultra') {
-      this.textures.requestUltraUpgrade('moon', quality);
+      if (focusBody === 'moon') {
+        this.textures.requestUltraUpgrade('moon', quality, true);
+      }
     }
   }
 
@@ -732,48 +769,42 @@ export class SolarSystem {
       }
     }
 
-    // 2. Exact analytical Sun visibility [0..1] + zero-pierce depth-tested flare billboard!
-    const visibility = this.computeSunVisibility(frame, originWorld, camera, sunRenderR);
-    this.lastSunVisibility = visibility;
-
+    // 2. Exact analytical Sun occlusion + Luminance-Weighted Visible Solar Crescent Centroid!
+    this.computeSunOcclusionState(frame, originWorld, camera, sunRenderR);
     this.sunPhotoMat.uniforms.uTime.value = elapsedSec;
     this.sunCoronaMat.uniforms.uTime.value = elapsedSec;
-    this.sunCoronaMat.uniforms.uVisibility.value = visibility;
-    this.sunFlareMat.uniforms.uTime.value = elapsedSec;
-    this.sunFlareMat.uniforms.uVisibility.value = visibility;
+    this.sunCoronaMat.uniforms.uVisibility.value = this.lastSunVisibility;
 
-    const camDistToSun = camera.position.distanceTo(sunPos);
-    const sunR = sunRenderR;
-    // Place flare quad just outside the Sun's front hemisphere (1.08 * sunR toward camera).
-    // Hardware depthTest: true + logarithmicDepthBuffer guarantees ZERO flare piercing through Earth!
-    this._vSunToCam.subVectors(camera.position, sunPos).normalize();
-    this.sunFlareMesh.position.copy(sunPos).addScaledVector(this._vSunToCam, sunR * 1.08);
-    this.sunFlareMesh.quaternion.copy(camera.quaternion);
-    const flareWorldSize = Math.max(sunR * 7.5, Math.min(camDistToSun * 0.24, sunR * 18.0));
-    this.sunFlareMesh.scale.setScalar(flareWorldSize);
-    this.sunFlareMesh.visible = visibility > 0.002;
-    this.sunFlareMat.uniforms.uIntensity.value = THREE.MathUtils.clamp(
-      1.12 - THREE.MathUtils.smoothstep(camDistToSun, sunR * 3.0, sunR * 8.0) * 0.16,
-      0.78,
-      1.14,
-    );
-
-    // 3. Earth uniforms (surface, clouds, optical-path atmosphere, 16-curtain living aurora)
+    // 3. Earth uniforms + Distance-Aware Layer LOD (skip heavy clouds/aurora/atmos when Earth is tiny/far!)
     const eSun = frame.earth.trueSunDir;
     const earthR = frame.earth.worldRadius;
+    const camToEarth = camera.position.distanceTo(earthPos);
+    const earthCloseLod = camToEarth < earthR * 36.0;
+    this.earthCloudMesh.visible = earthCloseLod;
+    this.earthAuroraMesh.visible = camToEarth < earthR * 24.0;
+    this.earthAtmosMesh.visible = camToEarth < earthR * 72.0;
+
     this.earthSurfaceMat.uniforms.uSunDir.value.set(eSun.x, eSun.y, eSun.z);
-    this.earthCloudMat.uniforms.uSunDir.value.set(eSun.x, eSun.y, eSun.z);
-    this.earthAtmosMat.uniforms.uSunDir.value.set(eSun.x, eSun.y, eSun.z);
-    this.earthAtmosMat.uniforms.uEarthCenter.value.copy(earthPos);
-    this.earthAtmosMat.uniforms.uEarthRadius.value = earthR;
-    this.earthAtmosMat.uniforms.uAtmosRadius.value = earthR * 1.072;
-    this.earthAuroraMat.uniforms.uSunDir.value.set(eSun.x, eSun.y, eSun.z);
+    if (earthCloseLod) {
+      this.earthCloudMat.uniforms.uSunDir.value.set(eSun.x, eSun.y, eSun.z);
+      this.earthCloudMat.uniforms.uTime.value = elapsedSec;
+    }
+    if (this.earthAtmosMesh.visible) {
+      this.earthAtmosMat.uniforms.uSunDir.value.set(eSun.x, eSun.y, eSun.z);
+      this.earthAtmosMat.uniforms.uEarthCenter.value.copy(earthPos);
+      this.earthAtmosMat.uniforms.uEarthRadius.value = earthR;
+      this.earthAtmosMat.uniforms.uAtmosRadius.value = earthR * 1.072;
+    }
+    if (this.earthAuroraMesh.visible) {
+      this.earthAuroraMat.uniforms.uSunDir.value.set(eSun.x, eSun.y, eSun.z);
+      this.earthAuroraMat.uniforms.uTime.value = elapsedSec;
+    }
 
     const cloudOffset = (elapsedSec * 0.00095) % 1.0;
     this.earthSurfaceMat.uniforms.uCloudOffset.value = cloudOffset;
-    this.earthCloudMat.uniforms.uCloudOffset.value = cloudOffset;
-    this.earthCloudMat.uniforms.uTime.value = elapsedSec;
-    this.earthAuroraMat.uniforms.uTime.value = elapsedSec;
+    if (earthCloseLod) {
+      this.earthCloudMat.uniforms.uCloudOffset.value = cloudOffset;
+    }
 
     this.earthSurfaceMat.uniforms.uEclipseOccluderPos.value.copy(this.nodes.moon.root.position);
     this.earthSurfaceMat.uniforms.uEclipseOccluderRadius.value = frame.moon.worldRadius;
@@ -784,8 +815,17 @@ export class SolarSystem {
     this.moonMat.uniforms.uEarthPos.value.copy(earthPos);
     this.moonMat.uniforms.uEarthRadius.value = earthR;
 
-    // 5. Jupiter & Galilean moons
+    // 5. Jupiter & Galilean moons (cull tiny sub-pixel Galilean moons when far from Jupiter!)
     const jSun = frame.jupiter.trueSunDir;
+    const camToJupiter = camera.position.distanceTo(jupiterPos);
+    const showGalilean =
+      camToJupiter < frame.jupiter.worldRadius * 48.0 ||
+      focusBody === 'jupiter' ||
+      focusBody === 'io' ||
+      focusBody === 'europa' ||
+      focusBody === 'ganymede' ||
+      focusBody === 'callisto';
+
     this.jupiterMat.uniforms.uSunDir.value.set(jSun.x, jSun.y, jSun.z);
     this.jupiterMat.uniforms.uTime.value = elapsedSec;
     const jAtmos = this.atmosMats.get('jupiter');
@@ -795,16 +835,20 @@ export class SolarSystem {
     const moonRadArr = this.jupiterMat.uniforms.uMoonRadii.value as number[];
     for (let i = 0; i < GALILEAN_MOON_IDS.length; i++) {
       const mId = GALILEAN_MOON_IDS[i];
-      moonPosArr[i].copy(this.nodes[mId].root.position);
+      const mNode = this.nodes[mId];
+      mNode.root.visible = showGalilean;
+      moonPosArr[i].copy(mNode.root.position);
       moonRadArr[i] = frame[mId].worldRadius;
 
-      const mMat = this.planetMats.get(mId);
-      if (mMat) {
-        const ms = frame[mId].trueSunDir;
-        mMat.uniforms.uSunDir.value.set(ms.x, ms.y, ms.z);
-        mMat.uniforms.uTime.value = elapsedSec;
-        mMat.uniforms.uOccluderPos.value.copy(jupiterPos);
-        mMat.uniforms.uOccluderRadius.value = frame.jupiter.worldRadius;
+      if (showGalilean) {
+        const mMat = this.planetMats.get(mId);
+        if (mMat) {
+          const ms = frame[mId].trueSunDir;
+          mMat.uniforms.uSunDir.value.set(ms.x, ms.y, ms.z);
+          mMat.uniforms.uTime.value = elapsedSec;
+          mMat.uniforms.uOccluderPos.value.copy(jupiterPos);
+          mMat.uniforms.uOccluderRadius.value = frame.jupiter.worldRadius;
+        }
       }
     }
 
@@ -852,33 +896,48 @@ export class SolarSystem {
   }
 
   /**
-   * Computes exact visible disk fraction [0..1] of the Sun from the camera by intersecting
-   * the camera->Sun sightline with every opaque planet and moon sphere.
+   * Computes exact visible solar disk fraction [0..1] AND the luminance-weighted 3D position
+   * of the exposed solar crescent across ALL foreground occluding bodies (zero per-frame GC).
+   *
+   * - Fully occluded -> visibility = 0 (direct lens flare strictly disabled!)
+   * - Partially emerged -> visibleSunPos shifts onto the EXPOSED solar crescent outside Earth's/planet's limb
+   *   so the Lens Flare NEVER appears centered on the dark foreground planet surface!
+   * - Fully visible -> visibleSunPos matches the exact geometric Sun center!
    */
-  public computeSunVisibility(
+  public computeSunOcclusionState(
     frame: EphemerisFrame,
     originWorld: Vec3D,
     camera: THREE.PerspectiveCamera,
     effectiveSunRadius?: number,
-  ): number {
+  ): void {
     this._vCam.copy(camera.position);
     this._vSun.set(
       frame.sun.worldPos.x - originWorld.x,
       frame.sun.worldPos.y - originWorld.y,
       frame.sun.worldPos.z - originWorld.z,
     );
+    this.lastVisibleSunPos.copy(this._vSun);
+    this.lastSunCrescentTightness = 0;
+
     this._vToSun.subVectors(this._vSun, this._vCam);
     const distSun = this._vToSun.length();
-    if (distSun < 1e-4) return 1;
+    if (distSun < 1e-4) {
+      this.lastSunVisibility = 1;
+      return;
+    }
     this._vToSun.divideScalar(distSun);
 
-    // Fade cleanly if Sun is outside forward hemisphere of camera
+    // Behind camera -> strictly 0 visibility
     const camForward = this._vPole.set(0, 0, -1).applyQuaternion(camera.quaternion);
-    if (camForward.dot(this._vToSun) < -0.15) return 0;
+    if (camForward.dot(this._vToSun) < -0.15) {
+      this.lastSunVisibility = 0;
+      return;
+    }
 
     const sunR = effectiveSunRadius ?? frame.sun.worldRadius;
     const alphaSun = Math.asin(Math.min(0.9999, sunR / distSun));
     let minVis = 1.0;
+    let activeOccCount = 0;
 
     for (const id of BODY_ORDER) {
       if (id === 'sun') continue;
@@ -891,17 +950,87 @@ export class SolarSystem {
       const proj = this._vToOcc.dot(this._vToSun);
       if (proj <= 0 || proj >= distSun) continue;
       const distOcc = this._vToOcc.length();
-      if (distOcc <= st.worldRadius) return 0;
+      if (distOcc <= st.worldRadius) {
+        this.lastSunVisibility = 0;
+        return;
+      }
 
       const cosSep = THREE.MathUtils.clamp(proj / distOcc, -1, 1);
       const sep = Math.acos(cosSep);
       const alphaOcc = Math.asin(Math.min(0.9999, st.worldRadius / distOcc));
 
-      const vis = computeCircleVisibleFraction(alphaSun, alphaOcc, sep);
-      if (vis < minVis) minVis = vis;
+      if (sep < alphaSun + alphaOcc) {
+        const vis = computeCircleVisibleFraction(alphaSun, alphaOcc, sep);
+        if (vis < minVis) minVis = vis;
+        if (activeOccCount < this._occDirs.length) {
+          this._occDirs[activeOccCount].copy(this._vToOcc).divideScalar(distOcc);
+          this._occCosAlpha[activeOccCount] = Math.cos(alphaOcc);
+          activeOccCount++;
+        }
+      }
     }
 
-    return THREE.MathUtils.clamp(minVis, 0, 1);
+    const analyticalVis = THREE.MathUtils.clamp(minVis, 0, 1);
+    this.lastSunVisibility = analyticalVis;
+
+    // Fast path: 100% occluded or 100% unobstructed -> centroid is exact Sun center (or flare hidden!)
+    if (analyticalVis <= 0.002 || analyticalVis >= 0.996 || activeOccCount === 0) {
+      return;
+    }
+
+    // Partial eclipse: 29-point Eddington-Barbier weighted visible-crescent centroid calculation!
+    // Build orthonormal tangent basis perpendicular to _vToSun
+    if (Math.abs(this._vToSun.y) < 0.92) {
+      this._vTanRight.set(0, 1, 0).cross(this._vToSun).normalize();
+    } else {
+      this._vTanRight.set(1, 0, 0).cross(this._vToSun).normalize();
+    }
+    this._vTanUp.crossVectors(this._vToSun, this._vTanRight).normalize();
+
+    const tanAlphaSun = Math.tan(alphaSun);
+    this._vCentroid.set(0, 0, 0);
+    let visibleWeight = 0;
+
+    for (let i = 0; i < SUN_DISK_SAMPLES.length; i++) {
+      const s = SUN_DISK_SAMPLES[i];
+      this._vSampleDir
+        .copy(this._vToSun)
+        .addScaledVector(this._vTanRight, s.u * tanAlphaSun)
+        .addScaledVector(this._vTanUp, s.v * tanAlphaSun)
+        .normalize();
+
+      let occluded = false;
+      for (let k = 0; k < activeOccCount; k++) {
+        if (this._vSampleDir.dot(this._occDirs[k]) > this._occCosAlpha[k]) {
+          occluded = true;
+          break;
+        }
+      }
+      if (!occluded) {
+        this._vCentroid.addScaledVector(this._vSampleDir, s.w);
+        visibleWeight += s.w;
+      }
+    }
+
+    if (visibleWeight > 1e-6) {
+      this._vCentroid.normalize();
+      this.lastVisibleSunPos.copy(this._vCam).addScaledVector(this._vCentroid, distSun);
+      this.lastSunCrescentTightness = 1.0 - analyticalVis;
+    } else {
+      // Edge sliver thinner than quadrature spacing: shift analytically to outer exposed limb away from primary occluder!
+      this._vCentroid
+        .copy(this._vToSun)
+        .addScaledVector(this._occDirs[0], -this._vToSun.dot(this._occDirs[0]));
+      if (this._vCentroid.lengthSq() > 1e-10) {
+        this._vCentroid.normalize();
+        this._vSampleDir
+          .copy(this._vToSun)
+          .addScaledVector(this._vCentroid, tanAlphaSun * 0.94)
+          .normalize();
+        this.lastVisibleSunPos.copy(this._vCam).addScaledVector(this._vSampleDir, distSun);
+        this.lastSunCrescentTightness = 1.0;
+      }
+    }
   }
 
   public dispose(): void {

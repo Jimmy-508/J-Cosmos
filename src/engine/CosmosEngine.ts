@@ -25,6 +25,7 @@ import {
 import { AmbientAudio } from './audio/AmbientAudio';
 import { CameraController } from './camera/CameraController';
 import { IdleDetector } from './input/IdleDetector';
+import { AdaptiveQualityManager } from './perf/AdaptiveQualityManager';
 import { SolarLensFlare } from './scene/SolarLensFlare';
 import { SolarSystem } from './scene/SolarSystem';
 import { TimeEngine } from './time/TimeEngine';
@@ -38,10 +39,8 @@ export interface EngineCallbacks {
   onLabelsUpdate: (labels: ProjectedLabel[]) => void;
 }
 
-const QUALITY_ORDER: ResolvedQuality[] = ['low', 'medium', 'high', 'ultra'];
-
 /**
- * Core Real-Time 3D Engine Orchestrator for J-Cosmos V1.1 — Cinematic Edition.
+ * Core Real-Time 3D Engine Orchestrator for J-Cosmos V1.5 — Optical Realism & Performance Edition.
  */
 export class CosmosEngine {
   public readonly timeEngine = new TimeEngine();
@@ -56,11 +55,13 @@ export class CosmosEngine {
   private readonly lensFlare: SolarLensFlare;
   private readonly cameraController: CameraController;
   private readonly idleDetector: IdleDetector;
+  private readonly qualityManager: AdaptiveQualityManager;
   private readonly audio = new AmbientAudio();
 
   private settings: AppSettings;
-  private resolvedQuality: ResolvedQuality = 'high';
+  private resolvedQuality: ResolvedQuality = 'balanced';
   private useComposer = true;
+  private isContextLost = false;
 
   private rafId: number | null = null;
   private disposed = false;
@@ -68,12 +69,12 @@ export class CosmosEngine {
   private startPerfMs = performance.now();
   private lastFramePerfMs = performance.now();
   private lastRenderPerfMs = 0;
+  private lastEphemerisPerfMs = -1000;
+  private lastEphemerisSimMs = 0;
 
-  private fpsSamples: number[] = [];
-  private currentFps = 60;
-  private lastAutoAdjustMs = performance.now();
   private lastUiSyncMs = 0;
   private lastReportedFocus: BodyId | null = 'earth';
+  private lastPrewarmedBody: BodyId | null = null;
   private smoothedClockLum = 0;
   private fastSunVis = 0;
   private irisAdaptedVis = 0;
@@ -222,33 +223,63 @@ export class CosmosEngine {
       this.settings.autoRoam.enabled,
     );
 
-    this.applyQualitySetting(this.settings.quality);
+    this.qualityManager = new AdaptiveQualityManager(this.settings.quality, this.settings.fpsLimit);
+    this.applyActiveQualityProfile();
     this.audio.configure(this.settings.audio.enabled, this.settings.audio.volume);
+
+    // Pre-compile scene shaders once at startup to eliminate first-transition compilation stutter!
+    try {
+      this.renderer.compile(this.scene, this.camera);
+    } catch {
+      // Ignore compile hint failure on restricted WebGL contexts
+    }
 
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('orientationchange', this.handleResize);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost, false);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored, false);
 
-    // Expose verification & cinematic testing hooks
+    // Expose verification, optical inspection & performance benchmarking hooks
     (window as unknown as Record<string, unknown>).__JCOSMOS__ = {
       getTime: () => this.timeEngine.getSnapshot(),
       getSunVisibility: () => this.solarSystem.lastSunVisibility,
-      getStats: () => ({
-        fps: this.currentFps,
-        quality: this.resolvedQuality,
-        mode: this.cameraController.getMode(),
-        focus: this.cameraController.getFocusBody(),
-        roamScene: this.cameraController.roamDirector.getActiveSceneInfo(),
-        roamProgress: this.cameraController.roamDirector.getShotProgress(),
-        sunVisibility: this.solarSystem.lastSunVisibility,
-        sunRenderRadius: this.solarSystem.lastSunRenderRadius,
-        astroScaleBlend: this.astroScaleBlend,
-        lensFlareVisible: this.lensFlare.isVisible(),
-        orbitsVisible: this.solarSystem.isOrbitsVisible(),
-        cameraFov: this.camera.fov,
-        memoryGeometries: this.renderer.info.memory.geometries,
-        memoryTextures: this.renderer.info.memory.textures,
-      }),
+      getStats: () => {
+        const perf = this.qualityManager.getMetrics();
+        this.projVec.copy(this.solarSystem.nodes.sun.root.position).project(this.camera);
+        const sunCenterUv = {
+          x: Number((this.projVec.x * 0.5 + 0.5).toFixed(4)),
+          y: Number((this.projVec.y * 0.5 + 0.5).toFixed(4)),
+        };
+        const flareUv = this.lensFlare.getFlareScreenUv();
+        return {
+          fps: perf.avgFps,
+          onePctLowFps: perf.onePctLowFps,
+          p95FrameMs: perf.p95FrameMs,
+          resolutionScale: perf.resolutionScale,
+          effectivePixelRatio: perf.effectivePixelRatio,
+          quality: perf.resolvedQuality,
+          mode: this.cameraController.getMode(),
+          focus: this.cameraController.getFocusBody(),
+          roamScene: this.cameraController.roamDirector.getActiveSceneInfo(),
+          roamProgress: this.cameraController.roamDirector.getShotProgress(),
+          sunVisibility: this.solarSystem.lastSunVisibility,
+          sunRenderRadius: this.solarSystem.lastSunRenderRadius,
+          astroScaleBlend: this.astroScaleBlend,
+          lensFlareVisible: this.lensFlare.isVisible(),
+          sunCenterScreenUv: sunCenterUv,
+          flareScreenUv: {
+            x: Number(flareUv.x.toFixed(4)),
+            y: Number(flareUv.y.toFixed(4)),
+          },
+          orbitsVisible: this.solarSystem.isOrbitsVisible(),
+          cameraFov: this.camera.fov,
+          drawCalls: this.renderer.info.render.calls,
+          triangles: this.renderer.info.render.triangles,
+          memoryGeometries: this.renderer.info.memory.geometries,
+          memoryTextures: this.renderer.info.memory.textures,
+        };
+      },
       getSunScreenNdc: () => {
         const sunPos = this.solarSystem.nodes.sun.root.position.clone();
         sunPos.project(this.camera);
@@ -304,8 +335,9 @@ export class CosmosEngine {
       this.solarSystem.setMeteorsVisible(next.showMeteors);
     }
 
-    if (prev.quality !== next.quality) {
-      this.applyQualitySetting(next.quality);
+    if (prev.quality !== next.quality || prev.fpsLimit !== next.fpsLimit) {
+      this.qualityManager.configure(next.quality, next.fpsLimit);
+      this.applyActiveQualityProfile();
     }
 
     if (
@@ -325,7 +357,8 @@ export class CosmosEngine {
     this.cameraController.flyToBody(id, this.latestFrame);
     this.solarSystem.setOrbitsVisible(this.settings.showOrbits);
     this.solarSystem.setSelectedBodyHighlight(id);
-    this.solarSystem.applyQuality(this.resolvedQuality, id);
+    const prof = this.qualityManager.getProfile();
+    this.solarSystem.applyQuality(prof.tier, id, prof);
     this.callbacks.onFocusChange(id);
   }
 
@@ -348,7 +381,8 @@ export class CosmosEngine {
     this.cameraController.enterAutoRoam(shotId, false);
     this.solarSystem.setOrbitsVisible(false);
     this.solarSystem.setSelectedBodyHighlight('earth');
-    this.solarSystem.applyQuality(this.resolvedQuality, 'earth');
+    const prof = this.qualityManager.getProfile();
+    this.solarSystem.applyQuality(prof.tier, 'earth', prof);
     this.callbacks.onFocusChange('earth');
     this.callbacks.onIdleStateChange(true);
   }
@@ -376,54 +410,31 @@ export class CosmosEngine {
     }
   }
 
-  private applyQualitySetting(tier: QualityTier): void {
-    const resolved: ResolvedQuality = tier === 'auto' ? this.resolvedQuality : tier;
-    this.applyResolvedQuality(resolved);
-  }
+  private applyActiveQualityProfile(): void {
+    const profile = this.qualityManager.getProfile();
+    this.resolvedQuality = profile.tier;
+    const effectiveDpr = this.qualityManager.getEffectivePixelRatio();
 
-  private applyResolvedQuality(q: ResolvedQuality): void {
-    this.resolvedQuality = q;
-    const dpr = window.devicePixelRatio || 1;
-    const targetPixelRatio =
-      q === 'low'
-        ? Math.min(dpr, 0.85)
-        : q === 'medium'
-          ? Math.min(dpr, 1.15)
-          : q === 'high'
-            ? Math.min(dpr, 1.55)
-            : Math.min(dpr, 2.0);
-
-    this.renderer.setPixelRatio(targetPixelRatio);
+    this.renderer.setPixelRatio(effectiveDpr);
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
     this.renderer.setSize(w, h);
-    this.composer.setPixelRatio(targetPixelRatio);
+    this.composer.setPixelRatio(effectiveDpr);
     this.composer.setSize(w, h);
 
-    if (q === 'low') {
-      this.useComposer = false;
-      this.baseBloomStrength = 0;
-    } else if (q === 'medium') {
-      this.useComposer = true;
-      this.baseBloomStrength = 0.24;
-      this.bloomPass.strength = 0.24;
-      this.bloomPass.radius = 0.44;
-      this.bloomPass.threshold = 0.90;
-    } else if (q === 'high') {
-      this.useComposer = true;
-      this.baseBloomStrength = 0.34;
-      this.bloomPass.strength = 0.34;
-      this.bloomPass.radius = 0.54;
-      this.bloomPass.threshold = 0.87;
-    } else {
-      this.useComposer = true;
-      this.baseBloomStrength = 0.40;
-      this.bloomPass.strength = 0.40;
-      this.bloomPass.radius = 0.60;
-      this.bloomPass.threshold = 0.84;
+    this.useComposer = profile.useBloom;
+    this.baseBloomStrength = profile.bloomStrength;
+    if (profile.useBloom) {
+      this.bloomPass.strength = profile.bloomStrength;
+      this.bloomPass.radius = profile.bloomRadius;
+      this.bloomPass.threshold = profile.bloomThreshold;
+      // Half-resolution bloom target: preserves velvety cinema glow at ~30% GPU pixel fill cost!
+      const bloomW = Math.max(1, Math.floor(w * effectiveDpr * profile.bloomScale));
+      const bloomH = Math.max(1, Math.floor(h * effectiveDpr * profile.bloomScale));
+      this.bloomPass.setSize(bloomW, bloomH);
     }
 
-    this.solarSystem.applyQuality(q, this.cameraController.getFocusBody());
+    this.solarSystem.applyQuality(profile.tier, this.cameraController.getFocusBody(), profile);
   }
 
   private handleResize = () => {
@@ -435,17 +446,31 @@ export class CosmosEngine {
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     this.cameraController.setViewportAspect(aspect);
-    this.renderer.setSize(w, h);
-    this.composer.setSize(w, h);
+    this.applyActiveQualityProfile();
   };
 
   private handleVisibilityChange = () => {
     this.isDocumentHidden = document.hidden;
     if (!this.isDocumentHidden) {
       const snap = this.timeEngine.resyncAfterWake();
+      this.lastEphemerisPerfMs = -1000; // Force immediate fresh ephemeris upon wake!
       this.callbacks.onTimeUpdate(snap);
       this.lastFramePerfMs = performance.now();
     }
+  };
+
+  private handleContextLost = (e: Event) => {
+    e.preventDefault();
+    this.isContextLost = true;
+  };
+
+  private handleContextRestored = () => {
+    this.isContextLost = false;
+    this.lastEphemerisPerfMs = -1000;
+    this.lastFramePerfMs = performance.now();
+    this.applyActiveQualityProfile();
+    const snap = this.timeEngine.resyncAfterWake();
+    this.callbacks.onTimeUpdate(snap);
   };
 
   private startLoop(): void {
@@ -453,34 +478,23 @@ export class CosmosEngine {
       if (this.disposed) return;
       this.rafId = requestAnimationFrame(tick);
 
-      if (this.isDocumentHidden) return;
+      // Pause GPU/CPU load completely while tab is hidden or WebGL context is lost
+      if (this.isDocumentHidden || this.isContextLost) return;
 
       const minIntervalMs = this.settings.fpsLimit === 30 ? 1000 / 30.5 : 0;
       if (minIntervalMs > 0 && nowPerf - this.lastRenderPerfMs < minIntervalMs) {
         return;
       }
 
-      const dt = Math.min(0.1, Math.max(0.001, (nowPerf - this.lastFramePerfMs) / 1000));
+      const rawFrameMs = Math.max(1, nowPerf - this.lastFramePerfMs);
+      // Wall-clock independent delta time (safe 0.15s clamp against tab-sleep jumps)
+      const dt = Math.min(0.15, rawFrameMs / 1000);
       this.lastFramePerfMs = nowPerf;
       this.lastRenderPerfMs = nowPerf;
 
-      const instFps = 1 / dt;
-      this.fpsSamples.push(instFps);
-      if (this.fpsSamples.length > 45) this.fpsSamples.shift();
-      let fpsSum = 0;
-      for (let i = 0; i < this.fpsSamples.length; i++) fpsSum += this.fpsSamples[i];
-      this.currentFps = Math.round(fpsSum / this.fpsSamples.length);
-
-      if (this.settings.quality === 'auto' && nowPerf - this.lastAutoAdjustMs > 3500) {
-        this.lastAutoAdjustMs = nowPerf;
-        const idx = QUALITY_ORDER.indexOf(this.resolvedQuality);
-        const lowMark = this.settings.fpsLimit === 30 ? 24 : 42;
-        const highMark = this.settings.fpsLimit === 30 ? 29 : 56;
-        if (this.currentFps < lowMark && idx > 0) {
-          this.applyResolvedQuality(QUALITY_ORDER[idx - 1]);
-        } else if (this.currentFps >= highMark && idx < QUALITY_ORDER.length - 1) {
-          this.applyResolvedQuality(QUALITY_ORDER[idx + 1]);
-        }
+      // Feed real frame time into hysteresis-guarded Adaptive Quality & Dynamic Resolution Scaling
+      if (this.qualityManager.recordFrame(rawFrameMs, nowPerf)) {
+        this.applyActiveQualityProfile();
       }
 
       const timeSnap = this.timeEngine.tick();
@@ -507,7 +521,21 @@ export class CosmosEngine {
       }
 
       const activeScaleMode = this.astroScaleBlend >= 0.5 ? 'astronomical' : 'viewing';
-      this.latestFrame = computeBlendedEphemerisFrame(simDate, this.astroScaleBlend);
+
+      // Decoupled Ephemeris Cadence (cuts CPU & GC allocations by ~80% at 1x real-time!):
+      // Refresh full VSOP87/ELP2000 ephemeris at 10 Hz in real-time, or immediately when fast-forwarding,
+      // jumping dates, or morphing display scales!
+      const needFreshEphemeris =
+        isScaleMorphing ||
+        Math.abs(timeSnap.timeScale) > 10 ||
+        Math.abs(timeSnap.simEpochMs - this.lastEphemerisSimMs) > 500 ||
+        nowPerf - this.lastEphemerisPerfMs >= 100;
+
+      if (needFreshEphemeris) {
+        this.latestFrame = computeBlendedEphemerisFrame(simDate, this.astroScaleBlend);
+        this.lastEphemerisPerfMs = nowPerf;
+        this.lastEphemerisSimMs = timeSnap.simEpochMs;
+      }
       if (isScaleMorphing) {
         this.cameraController.rescaleForContinuousScaleMorph(prevFrame, this.latestFrame);
       }
@@ -538,14 +566,14 @@ export class CosmosEngine {
       const irisFirstLightKiss = Math.max(0, this.fastSunVis - this.irisAdaptedVis);
       const diamondPulse = Math.sin(Math.min(1, this.fastSunVis * 2.0) * Math.PI);
 
-      // Night limb gets rich exposure (1.12); First Light gives subtle iris breath (+0.16);
+      // Night limb gets rich exposure (1.12); First Light gives subtle iris breath (+0.15);
       // adapted full Sun gracefully settles down to 0.95!
       this.renderer.toneMappingExposure =
-        1.12 - this.irisAdaptedVis * 0.17 + irisFirstLightKiss * 0.16;
+        1.12 - this.irisAdaptedVis * 0.17 + irisFirstLightKiss * 0.15;
       if (this.useComposer) {
         this.bloomPass.strength =
           this.baseBloomStrength *
-          (0.84 + this.fastSunVis * 0.20 + diamondPulse * 0.28 + irisFirstLightKiss * 0.22);
+          (0.84 + this.fastSunVis * 0.18 + diamondPulse * 0.26 + irisFirstLightKiss * 0.20);
       }
 
       // Low-pass filter clock backdrop luminance smoothly so clock readability NEVER flickers!
@@ -558,11 +586,13 @@ export class CosmosEngine {
         this.renderer.render(this.scene, this.camera);
       }
 
-      // Optical Cinema Lens Flare Overlay (strictly zero when Sun is occluded!)
+      // Optical Cinema Lens Flare Overlay: anchored strictly to LUMINANCE-WEIGHTED VISIBLE SOLAR CRESCENT!
+      // Strictly zero when occluded behind Earth or any foreground planet/moon!
       this.lensFlare.update(
-        this.solarSystem.nodes.sun.root.position,
+        this.solarSystem.lastVisibleSunPos,
         this.camera,
         rawSunVis,
+        this.solarSystem.lastSunCrescentTightness,
         dt,
         elapsedSec,
       );
@@ -577,15 +607,26 @@ export class CosmosEngine {
         this.emitProjectedLabels();
       }
 
-      if (nowPerf - this.lastUiSyncMs >= 165) {
+      // Decoupled React HUD sync (~4 Hz) + Proactive Next-Scene Texture Pre-Warming
+      if (nowPerf - this.lastUiSyncMs >= 240) {
         this.lastUiSyncMs = nowPerf;
         this.callbacks.onTimeUpdate(timeSnap);
 
+        const profile = this.qualityManager.getProfile();
         if (focus !== this.lastReportedFocus) {
           this.lastReportedFocus = focus;
           this.solarSystem.setSelectedBodyHighlight(focus);
-          this.solarSystem.applyQuality(this.resolvedQuality, focus);
+          this.solarSystem.applyQuality(profile.tier, focus, profile);
           this.callbacks.onFocusChange(focus);
+        }
+
+        // Pre-warm upcoming Auto-Roam scene ~6s ahead so scene transitions stay butter-smooth!
+        if (isCinematicMode) {
+          const upcoming = this.cameraController.roamDirector.peekUpcomingFocusBody();
+          if (upcoming && upcoming !== this.lastPrewarmedBody) {
+            this.lastPrewarmedBody = upcoming;
+            this.solarSystem.applyQuality(profile.tier, upcoming, profile);
+          }
         }
 
         const telemetry = focus
@@ -593,9 +634,12 @@ export class CosmosEngine {
           : null;
         this.callbacks.onTelemetryUpdate(telemetry);
 
+        const perf = this.qualityManager.getMetrics();
         this.callbacks.onStatsUpdate({
-          fps: this.currentFps,
-          resolvedQuality: this.resolvedQuality,
+          fps: perf.avgFps,
+          p95FrameMs: perf.p95FrameMs,
+          resolutionScale: perf.resolutionScale,
+          resolvedQuality: perf.resolvedQuality,
           cameraMode: this.cameraController.getMode(),
           activeRoamScene: this.cameraController.roamDirector.getActiveSceneInfo(),
           clockBackdropLuminance: this.smoothedClockLum,
@@ -706,6 +750,8 @@ export class CosmosEngine {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('orientationchange', this.handleResize);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.idleDetector.dispose();
     this.cameraController.dispose();
     this.audio.dispose();

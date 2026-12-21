@@ -1,9 +1,9 @@
 {
   "name": "j-cosmos",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
-  "description": "J-Cosmos V1.4 Aurora Dawn & Optical Lens Flare Edition - Real-time 3D Universe Exploration & Immersive Live Screensaver",
+  "description": "J-Cosmos V1.5 Optical Realism & Performance Edition - Real-time 3D Universe Exploration & Immersive Live Screensaver",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",

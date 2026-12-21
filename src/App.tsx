@@ -17,12 +17,13 @@ import type {
   TimeSnapshot,
 } from './types/cosmos';
 
-const SETTINGS_STORAGE_KEY = 'j-cosmos-settings-v1-3';
+const SETTINGS_STORAGE_KEY = 'j-cosmos-settings-v1-5';
+const LEGACY_V13_STORAGE_KEY = 'j-cosmos-settings-v1-3';
 const LEGACY_SETTINGS_STORAGE_KEY = 'j-cosmos-settings-v1-1';
 
 const DEFAULT_SETTINGS: AppSettings = {
   scaleMode: 'viewing',
-  quality: 'high',
+  quality: 'auto',
   fpsLimit: 60,
   showLabels: false,
   showOrbits: false,
@@ -47,6 +48,13 @@ const DEFAULT_SETTINGS: AppSettings = {
   },
 };
 
+function normalizeQualityTier(q: unknown): AppSettings['quality'] {
+  if (q === 'auto' || q === 'ultra' || q === 'balanced' || q === 'power-saver') return q;
+  if (q === 'low') return 'power-saver';
+  if (q === 'medium' || q === 'high') return 'auto';
+  return 'auto';
+}
+
 function loadInitialSettings(): AppSettings {
   try {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -55,19 +63,31 @@ function loadInitialSettings(): AppSettings {
       return {
         ...DEFAULT_SETTINGS,
         ...parsed,
+        quality: normalizeQualityTier(parsed.quality),
         clock: { ...DEFAULT_SETTINGS.clock, ...(parsed.clock ?? {}) },
         audio: { ...DEFAULT_SETTINGS.audio, ...(parsed.audio ?? {}), enabled: false },
         autoRoam: { ...DEFAULT_SETTINGS.autoRoam, ...(parsed.autoRoam ?? {}) },
       };
     }
-    // One-time clean migration from V1.1/V1.2 preferences: preserve user's clock/quality/idle settings
-    // while honoring the V1.3 default of orbits OFF until manually toggled by the user.
+    const v13Raw = window.localStorage.getItem(LEGACY_V13_STORAGE_KEY);
+    if (v13Raw) {
+      const v13 = JSON.parse(v13Raw) as Partial<AppSettings>;
+      return {
+        ...DEFAULT_SETTINGS,
+        ...v13,
+        quality: normalizeQualityTier(v13.quality),
+        clock: { ...DEFAULT_SETTINGS.clock, ...(v13.clock ?? {}) },
+        audio: { ...DEFAULT_SETTINGS.audio, ...(v13.audio ?? {}), enabled: false },
+        autoRoam: { ...DEFAULT_SETTINGS.autoRoam, ...(v13.autoRoam ?? {}) },
+      };
+    }
     const legacyRaw = window.localStorage.getItem(LEGACY_SETTINGS_STORAGE_KEY);
     if (legacyRaw) {
       const legacy = JSON.parse(legacyRaw) as Partial<AppSettings>;
       return {
         ...DEFAULT_SETTINGS,
         ...legacy,
+        quality: 'auto',
         showOrbits: false,
         clock: { ...DEFAULT_SETTINGS.clock, ...(legacy.clock ?? {}) },
         audio: { ...DEFAULT_SETTINGS.audio, ...(legacy.audio ?? {}), enabled: false },
@@ -109,7 +129,7 @@ export const App: React.FC = () => {
   });
   const [stats, setStats] = useState<RuntimeStats>({
     fps: 60,
-    resolvedQuality: 'high',
+    resolvedQuality: 'balanced',
     cameraMode: 'free',
     activeRoamScene: null,
     clockBackdropLuminance: 0,

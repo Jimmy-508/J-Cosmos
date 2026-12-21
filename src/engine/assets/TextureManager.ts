@@ -76,16 +76,16 @@ export class TextureManager {
     this.maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   }
 
-  public setQuality(quality: ResolvedQuality): void {
+  public setQuality(quality: ResolvedQuality, allowUltra = quality === 'ultra'): void {
     const aniso =
-      quality === 'low' ? 1 : quality === 'medium' ? 2 : quality === 'high' ? 4 : this.maxAnisotropy;
+      quality === 'power-saver' ? 1 : quality === 'balanced' ? 3 : this.maxAnisotropy;
     for (const tex of this.cache.values()) {
       tex.anisotropy = aniso;
       tex.needsUpdate = true;
     }
 
-    // If downgrading below high, release heavy 8K textures and fall back to 2K to save VRAM
-    if (quality === 'low' || quality === 'medium') {
+    // Release heavy 8K textures whenever not in desktop Ultra mode to protect mobile VRAM!
+    if (!allowUltra) {
       for (const key of Array.from(this.ultraLoaded)) {
         this.ultraLoaded.delete(key);
         this.loadBase(key);
@@ -136,10 +136,10 @@ export class TextureManager {
   }
 
   /**
-   * Requests an on-demand 8K LOD upgrade for high-priority hero targets (Earth, Moon, Milky Way).
+   * Requests an on-demand 8K LOD upgrade for high-priority hero targets (STRICTLY Desktop Ultra only!).
    */
-  public requestUltraUpgrade(key: TextureKey, quality: ResolvedQuality): void {
-    if (quality !== 'ultra' && !(quality === 'high' && (key === 'earth_day' || key === 'earth_night'))) {
+  public requestUltraUpgrade(key: TextureKey, quality: ResolvedQuality, allowUltra = quality === 'ultra'): void {
+    if (!allowUltra || quality !== 'ultra') {
       return;
     }
     const entry = TEXTURE_MANIFEST[key];
