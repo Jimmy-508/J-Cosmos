@@ -1,0 +1,643 @@
+:root {
+  --bg-cosmos: #020308;
+  --glass-bg: rgba(8, 12, 22, 0.56);
+  --glass-bg-strong: rgba(10, 14, 26, 0.78);
+  --glass-border: rgba(235, 220, 195, 0.14);
+  --glass-border-hover: rgba(235, 220, 195, 0.30);
+  --text-primary: rgba(247, 243, 236, 0.94);
+  --text-secondary: rgba(215, 212, 206, 0.68);
+  --text-muted: rgba(180, 182, 190, 0.48);
+  --accent-champagne: #e8d4b0;
+  --accent-champagne-soft: rgba(232, 212, 176, 0.16);
+  --font-serif: 'Cormorant Garamond', 'Noto Serif TC', Georgia, serif;
+  --font-sans: 'Inter', 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-cosmos);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.cosmos-viewport {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--bg-cosmos);
+}
+
+.cosmos-canvas-host {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+}
+
+.cosmos-canvas-host:active {
+  cursor: grabbing;
+}
+
+/* Smooth fade transition for all chrome when entering/exiting idle auto-roam */
+.ui-chrome {
+  transition: opacity 0.9s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ui-chrome.ui-hidden {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(10px);
+}
+
+/* Luxury Frosted Glass Surface */
+.glass-surface {
+  background: var(--glass-bg);
+  backdrop-filter: blur(22px) saturate(135%);
+  -webkit-backdrop-filter: blur(22px) saturate(135%);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    0 12px 40px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.glass-panel {
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(28px) saturate(145%);
+  -webkit-backdrop-filter: blur(28px) saturate(145%);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Luxury Timepiece Overlay */
+.clock-overlay {
+  position: absolute;
+  z-index: 20;
+  pointer-events: none;
+  transition: transform 2.2s ease-in-out, opacity 0.6s ease;
+  padding: 18px 26px;
+  border-radius: 20px;
+}
+
+.clock-pos-top-left {
+  top: 34px;
+  left: 42px;
+  text-align: left;
+}
+
+.clock-pos-top-center {
+  top: 30px;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+}
+
+.clock-pos-top-right {
+  top: 34px;
+  right: 42px;
+  text-align: right;
+}
+
+.clock-pos-center {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -56%);
+  text-align: center;
+}
+
+.clock-pos-bottom-left {
+  bottom: 92px;
+  left: 42px;
+  text-align: left;
+}
+
+.clock-time {
+  font-family: var(--font-serif);
+  font-weight: 300;
+  letter-spacing: 0.06em;
+  line-height: 0.96;
+  font-variant-numeric: lining-nums tabular-nums;
+  white-space: nowrap;
+}
+
+.clock-size-sm .clock-time { font-size: clamp(2.4rem, 4.2vw, 3.6rem); }
+.clock-size-md .clock-time { font-size: clamp(3.4rem, 5.8vw, 5.2rem); }
+.clock-size-lg .clock-time { font-size: clamp(4.4rem, 7.4vw, 6.8rem); }
+.clock-size-xl .clock-time { font-size: clamp(5.4rem, 9.2vw, 8.6rem); }
+
+.clock-ampm {
+  font-size: 0.32em;
+  letter-spacing: 0.18em;
+  margin-left: 0.32em;
+  opacity: 0.82;
+  vertical-align: baseline;
+}
+
+.clock-seconds {
+  font-size: 0.36em;
+  letter-spacing: 0.1em;
+  margin-left: 0.22em;
+  opacity: 0.68;
+}
+
+.clock-date-row {
+  margin-top: 8px;
+  font-family: var(--font-serif);
+  font-weight: 300;
+  letter-spacing: 0.16em;
+  opacity: 0.84;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.clock-pos-top-center .clock-date-row,
+.clock-pos-center .clock-date-row {
+  justify-content: center;
+}
+
+.clock-pos-top-right .clock-date-row {
+  justify-content: flex-end;
+}
+
+.clock-size-sm .clock-date-row { font-size: 0.84rem; }
+.clock-size-md .clock-date-row { font-size: 0.98rem; }
+.clock-size-lg .clock-date-row { font-size: 1.12rem; }
+.clock-size-xl .clock-date-row { font-size: 1.24rem; }
+
+.clock-sim-badge {
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(12, 16, 28, 0.62);
+  border: 1px solid rgba(232, 212, 176, 0.28);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: rgba(238, 224, 198, 0.92);
+  backdrop-filter: blur(12px);
+}
+
+.sim-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f0b96e;
+  box-shadow: 0 0 8px rgba(240, 185, 110, 0.8);
+}
+
+/* Telemetry Pill (Top-Left or Top-Right avoiding Clock overlap) */
+.telemetry-pill {
+  position: absolute;
+  top: 24px;
+  left: 28px;
+  z-index: 25;
+  padding: 12px 16px;
+  border-radius: 16px;
+  min-width: 224px;
+  max-width: 320px;
+}
+
+.telemetry-pill.shift-right {
+  left: auto;
+  right: 28px;
+}
+
+.telemetry-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.telemetry-name-zh {
+  font-family: var(--font-serif);
+  font-size: 1.25rem;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  color: var(--text-primary);
+}
+
+.telemetry-name-en {
+  font-size: 0.72rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent-champagne);
+  opacity: 0.82;
+}
+
+.telemetry-desc {
+  margin-top: 5px;
+  font-size: 0.74rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.telemetry-grid {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 12px;
+}
+
+.telemetry-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.telemetry-k {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.telemetry-v {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+/* Bottom Floating Glass Dock */
+.dock-wrapper {
+  position: absolute;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
+}
+
+.dock-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 999px;
+}
+
+.dock-divider {
+  width: 1px;
+  height: 20px;
+  background: rgba(255, 255, 255, 0.11);
+  margin: 0 4px;
+}
+
+.dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: all 0.22s ease;
+  white-space: nowrap;
+}
+
+.dock-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.dock-btn.active {
+  color: var(--accent-champagne);
+  background: var(--accent-champagne-soft);
+  border-color: rgba(232, 212, 176, 0.26);
+}
+
+.dock-btn-icon-only {
+  padding: 0;
+  width: 36px;
+  justify-content: center;
+}
+
+/* Popovers above Dock */
+.dock-popover {
+  border-radius: 20px;
+  padding: 16px;
+  min-width: 300px;
+  max-width: min(560px, calc(100vw - 28px));
+  max-height: min(68vh, 520px);
+  overflow-y: auto;
+  animation: popIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes popIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.popover-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: var(--accent-champagne);
+  margin-bottom: 12px;
+}
+
+.body-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 6px;
+}
+
+.body-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  text-align: left;
+}
+
+.body-chip:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text-primary);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.body-chip.selected {
+  background: var(--accent-champagne-soft);
+  border-color: rgba(232, 212, 176, 0.42);
+  color: var(--text-primary);
+}
+
+.body-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+/* Time Controls */
+.time-status-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  margin-bottom: 12px;
+}
+
+.time-label-small {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.time-value-mono {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  margin-top: 2px;
+}
+
+.speed-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.pill-btn {
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.pill-btn:hover {
+  background: rgba(255, 255, 255, 0.11);
+  color: var(--text-primary);
+}
+
+.pill-btn.active {
+  background: var(--accent-champagne-soft);
+  border-color: rgba(232, 212, 176, 0.42);
+  color: var(--accent-champagne);
+}
+
+.date-input-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.cosmos-input {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 7px 10px;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color-scheme: dark;
+}
+
+/* Settings Panel */
+.settings-section {
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.settings-section:last-child {
+  border-bottom: none;
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+
+.settings-section-title {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--accent-champagne);
+  margin-bottom: 9px;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.settings-row:last-child {
+  margin-bottom: 0;
+}
+
+.segmented {
+  display: inline-flex;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 10px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.segmented button {
+  padding: 5px 9px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.segmented button.active {
+  background: rgba(232, 212, 176, 0.22);
+  color: var(--accent-champagne);
+}
+
+.cosmos-range {
+  width: 130px;
+  accent-color: var(--accent-champagne);
+  cursor: pointer;
+}
+
+/* Projected 3D Labels */
+.labels-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+  overflow: hidden;
+}
+
+.body-label {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: auto;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(6, 9, 18, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(242, 238, 230, 0.84);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  backdrop-filter: blur(6px);
+  transition: border-color 0.2s ease, background 0.2s ease;
+  white-space: nowrap;
+}
+
+.body-label:hover {
+  background: rgba(16, 22, 38, 0.72);
+  border-color: rgba(232, 212, 176, 0.45);
+  color: #fff;
+}
+
+.body-label.selected {
+  border-color: rgba(232, 212, 176, 0.48);
+  color: var(--accent-champagne);
+}
+
+.body-label-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.85;
+}
+
+/* Understated Copyright Watermark */
+.watermark {
+  position: absolute;
+  right: 20px;
+  bottom: 14px;
+  z-index: 18;
+  pointer-events: none;
+  font-family: var(--font-serif);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: rgba(232, 224, 210, 0.44);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7);
+}
+
+/* Custom scrollbar for popovers */
+.dock-popover::-webkit-scrollbar {
+  width: 5px;
+}
+.dock-popover::-webkit-scrollbar-thumb {
+  background: rgba(232, 212, 176, 0.22);
+  border-radius: 999px;
+}
+
+/* Responsive adjustments for smaller viewports / tablets */
+@media (max-width: 760px) {
+  .dock-btn span.btn-label {
+    display: none;
+  }
+  .dock-btn {
+    padding: 0 10px;
+  }
+  .telemetry-pill {
+    min-width: 180px;
+    padding: 10px 12px;
+  }
+  .clock-pos-top-left,
+  .clock-pos-top-right {
+    left: 20px;
+    right: 20px;
+    top: 20px;
+  }
+}
