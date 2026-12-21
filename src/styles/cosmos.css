@@ -9,7 +9,9 @@
   --text-muted: rgba(180, 182, 190, 0.48);
   --accent-champagne: #e8d4b0;
   --accent-champagne-soft: rgba(232, 212, 176, 0.16);
-  --font-serif: 'Cormorant Garamond', 'Songti TC', 'Noto Serif TC', 'PMingLiU', Georgia, serif;
+  --font-clock-digits: 'Italiana', 'Didot', 'Bodoni MT', 'New York', Georgia, serif;
+  --font-clock-date: 'Noto Serif TC', 'Songti TC', 'PMingLiU', serif;
+  --font-serif: 'Cormorant Garamond', 'Noto Serif TC', 'Songti TC', 'PMingLiU', Georgia, serif;
   --font-sans: 'Inter', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', -apple-system, BlinkMacSystemFont, sans-serif;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -133,9 +135,9 @@ body,
 }
 
 .clock-time {
-  font-family: var(--font-serif);
-  font-weight: 300;
-  letter-spacing: 0.06em;
+  font-family: var(--font-clock-digits);
+  font-weight: 400;
+  letter-spacing: 0.05em;
   line-height: 0.94;
   font-variant-numeric: lining-nums tabular-nums;
   white-space: nowrap;
@@ -170,10 +172,10 @@ body,
 
 .clock-date-row {
   margin-top: 9px;
-  font-family: var(--font-serif);
-  font-weight: 300;
+  font-family: var(--font-clock-date);
+  font-weight: 400;
   letter-spacing: 0.16em;
-  opacity: 0.84;
+  opacity: 0.86;
   display: flex;
   align-items: center;
   gap: 8px;
