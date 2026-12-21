@@ -129,7 +129,8 @@ export const BODIES: Record<BodyId, BodyMetadata> = {
   },
   io: {
     id: 'io',
-    nameZh: '木衛一（埃歐）',
+    nameZh: '木衛一',
+    aliasZh: '（埃歐）',
     nameEn: 'Io',
     category: 'moon',
     parentId: 'jupiter',
@@ -145,7 +146,8 @@ export const BODIES: Record<BodyId, BodyMetadata> = {
   },
   europa: {
     id: 'europa',
-    nameZh: '木衛二（歐羅巴）',
+    nameZh: '木衛二',
+    aliasZh: '（歐羅巴）',
     nameEn: 'Europa',
     category: 'moon',
     parentId: 'jupiter',
@@ -161,7 +163,8 @@ export const BODIES: Record<BodyId, BodyMetadata> = {
   },
   ganymede: {
     id: 'ganymede',
-    nameZh: '木衛三（蓋尼米德）',
+    nameZh: '木衛三',
+    aliasZh: '（蓋尼米德）',
     nameEn: 'Ganymede',
     category: 'moon',
     parentId: 'jupiter',
@@ -177,7 +180,8 @@ export const BODIES: Record<BodyId, BodyMetadata> = {
   },
   callisto: {
     id: 'callisto',
-    nameZh: '木衛四（卡利斯托）',
+    nameZh: '木衛四',
+    aliasZh: '（卡利斯托）',
     nameEn: 'Callisto',
     category: 'moon',
     parentId: 'jupiter',

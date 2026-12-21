@@ -72,6 +72,8 @@ export class CosmosEngine {
   private lastUiSyncMs = 0;
   private lastReportedFocus: BodyId | null = 'earth';
   private smoothedClockLum = 0;
+  private smoothedSunVis = 0;
+  private baseBloomStrength = 0.34;
   private latestFrame: EphemerisFrame;
 
   private readonly raycaster = new THREE.Raycaster();
@@ -154,9 +156,11 @@ export class CosmosEngine {
       this.solarSystem.setOrbitsVisible(false);
       this.cameraController.jumpToAuroraVerification(this.latestFrame);
       this.callbacks.onIdleStateChange(true);
-    } else if (sceneParam === 'saturn-backlit' || sceneParam === 'sunrise-roam') {
-      const shotId = sceneParam === 'saturn-backlit' ? 'saturn-backlit-rings' : 'earth-orbital-sunrise';
-      this.cameraController.enterAutoRoam(shotId);
+    } else if (sceneParam === 'saturn-backlit' || sceneParam === 'sunrise-roam' || sceneParam === 'sunrise-cinema') {
+      const shotId =
+        sceneParam === 'saturn-backlit' ? 'saturn-backlit-rings' : 'earth-orbital-sunrise';
+      const instant = sceneParam === 'sunrise-cinema';
+      this.cameraController.enterAutoRoam(shotId, instant);
       this.solarSystem.setOrbitsVisible(false);
       this.callbacks.onIdleStateChange(true);
     }
@@ -276,6 +280,17 @@ export class CosmosEngine {
     this.callbacks.onFocusChange(null);
   }
 
+  public playFeaturedScene(scene: 'earth-sunrise' | 'earth-aurora'): void {
+    const shotId = scene === 'earth-sunrise' ? 'earth-orbital-sunrise' : 'earth-polar-aurora';
+    this.idleDetector.enterIdleSilently();
+    this.cameraController.enterAutoRoam(shotId, false);
+    this.solarSystem.setOrbitsVisible(false);
+    this.solarSystem.setSelectedBodyHighlight('earth');
+    this.solarSystem.applyQuality(this.resolvedQuality, 'earth');
+    this.callbacks.onFocusChange('earth');
+    this.callbacks.onIdleStateChange(true);
+  }
+
   public triggerRoamPreview(): void {
     this.idleDetector.triggerIdleNow();
   }
@@ -325,21 +340,25 @@ export class CosmosEngine {
 
     if (q === 'low') {
       this.useComposer = false;
+      this.baseBloomStrength = 0;
     } else if (q === 'medium') {
       this.useComposer = true;
+      this.baseBloomStrength = 0.24;
       this.bloomPass.strength = 0.24;
-      this.bloomPass.radius = 0.42;
+      this.bloomPass.radius = 0.44;
       this.bloomPass.threshold = 0.90;
     } else if (q === 'high') {
       this.useComposer = true;
+      this.baseBloomStrength = 0.34;
       this.bloomPass.strength = 0.34;
-      this.bloomPass.radius = 0.52;
-      this.bloomPass.threshold = 0.88;
+      this.bloomPass.radius = 0.54;
+      this.bloomPass.threshold = 0.87;
     } else {
       this.useComposer = true;
+      this.baseBloomStrength = 0.40;
       this.bloomPass.strength = 0.40;
-      this.bloomPass.radius = 0.58;
-      this.bloomPass.threshold = 0.85;
+      this.bloomPass.radius = 0.60;
+      this.bloomPass.threshold = 0.84;
     }
 
     this.solarSystem.applyQuality(q, this.cameraController.getFocusBody());
@@ -421,6 +440,17 @@ export class CosmosEngine {
         this.settings.scaleMode,
         focus,
       );
+
+      // Dynamic cinema iris (exposure & bloom adapt smoothly to Sun emergence during orbital sunrise!)
+      const rawSunVis = this.solarSystem.lastSunVisibility;
+      this.smoothedSunVis += (rawSunVis - this.smoothedSunVis) * Math.min(1, dt * 2.4);
+      const diamondPulse = Math.sin(Math.min(1, this.smoothedSunVis * 2.0) * Math.PI);
+      // Night sky gets subtle exposure lift (1.10); emerging Sun gently stops down iris (0.98) like real cinema optics
+      this.renderer.toneMappingExposure = 1.10 - this.smoothedSunVis * 0.12;
+      if (this.useComposer) {
+        this.bloomPass.strength =
+          this.baseBloomStrength * (0.86 + this.smoothedSunVis * 0.18 + diamondPulse * 0.26);
+      }
 
       // Low-pass filter clock backdrop luminance smoothly so clock readability NEVER flickers!
       const rawLum = this.estimateClockBackdropLuminance(this.settings.clock.position);

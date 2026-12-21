@@ -186,27 +186,33 @@ export function createSunFlareMaterial(): THREE.ShaderMaterial {
         float r = length(p);
         if (r > 1.0) discard;
 
-        float visCurve = spow(clamp(uVisibility, 0.0, 1.0), 1.35) * uIntensity;
-        float emergenceBoost = sin(clamp(uVisibility * 2.2, 0.0, 1.0) * 3.14159265) * 0.35;
+        // Smooth emergence response: tight diamond-ring brilliance right at First Light (vis ~ 0.04..0.52)
+        float visCurve = spow(clamp(uVisibility, 0.0, 1.0), 1.18) * uIntensity;
+        float firstLight = sin(clamp(uVisibility * 2.1, 0.0, 1.0) * 3.14159265);
+        float diamondPeak = firstLight * firstLight;
 
-        float softHalo = exp(-r * 6.2) * 0.52 + exp(-r * 16.0) * 0.42;
+        // Physically smooth radial falloff + pinpoint incandescent core (zero cheap circular halos!)
+        float corePinpoint = exp(-r * 22.0) * (0.72 + diamondPeak * 0.95);
+        float softScatter = exp(-r * 6.8) * 0.46 + exp(-r * 3.4) * 0.14;
         float angle = atan(p.y, p.x);
-        float fineRays = spow(abs(cos(angle * 3.0 + 0.12)), 24.0) * exp(-r * 4.8) * 0.16;
-        // Restrained cinema anamorphic horizontal whisper
-        float anamorphic = exp(-abs(p.y) * 34.0) * exp(-abs(p.x) * 3.2) * (0.20 + emergenceBoost * 0.45);
-        float shimmer = 0.97 + 0.03 * sin(uTime * 1.2 + angle * 3.0);
 
-        vec3 coreCol = vec3(1.0, 0.92, 0.76);
-        vec3 outerCol = vec3(0.96, 0.58, 0.24);
-        vec3 streakCol = mix(vec3(0.76, 0.86, 1.0), vec3(1.0, 0.78, 0.52), emergenceBoost);
+        // Delicate 6-point optical diffraction starburst that kisses the horizon at First Light
+        float fineStar = spow(abs(cos(angle * 3.0 + 0.18)), 36.0) * exp(-r * 4.4) * (0.14 + diamondPeak * 0.34);
+        // Subtle cinema horizon anamorphic gleam
+        float horizonGlint = exp(-abs(p.y) * 42.0) * exp(-abs(p.x) * 2.8) * (0.18 + diamondPeak * 0.58);
+        float shimmer = 0.98 + 0.02 * sin(uTime * 1.1 + angle * 3.0);
 
-        vec3 col = mix(outerCol, coreCol, exp(-r * 4.5)) * (softHalo + fineRays) * shimmer;
-        col += streakCol * anamorphic * 0.48;
+        vec3 coreCol = vec3(1.0, 0.96, 0.88);
+        vec3 outerCol = vec3(0.98, 0.62, 0.26);
+        vec3 glintCol = mix(vec3(0.84, 0.91, 1.0), vec3(1.0, 0.84, 0.58), firstLight * 0.78);
 
-        float edgeFade = smoothstep(1.0, 0.58, r);
+        vec3 col = mix(outerCol, coreCol, exp(-r * 5.0)) * (corePinpoint + softScatter + fineStar) * shimmer;
+        col += glintCol * horizonGlint * 0.52;
+
+        float edgeFade = smoothstep(1.0, 0.52, r);
         col *= edgeFade * visCurve;
 
-        gl_FragColor = vec4(col, clamp(max(col.r, max(col.g, col.b)), 0.0, 1.0));
+        gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(5.0)), clamp(max(col.r, max(col.g, col.b)), 0.0, 1.0));
         ${LOGDEPTH_FRAG}
       }
     `,

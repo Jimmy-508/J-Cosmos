@@ -121,27 +121,87 @@ function orbitalPoint(
  * - u = 1.0: Sun risen cleanly above Earth's glowing sapphire-and-gold horizon (vis = 1.0)
  * Achieved purely via camera orbital motion — NEVER moves the real-time Sun!
  */
+/**
+ * Evaluates the J-Cosmos V1.2 6-Beat Continuous ISS Earth Orbital Sunrise Pose for u in [0..1]:
+ *
+ *   Beat 1 (0.00 -> 0.16): Deep Earth night hemisphere, city lights & deep cosmos (Sun strictly hidden, vis = 0.0)
+ *   Beat 2 (0.16 -> 0.34): Smoothly approaches Earth's curved dark horizon (low-Earth-orbit sweeping arc!)
+ *   Beat 3 (0.34 -> 0.50): Pre-dawn ignition — deep indigo -> cerulean -> orange-red & molten gold horizon scatter (vis = 0.0)
+ *   Beat 4 (0.50 -> 0.65): First Light — compact, realistic Sun emerges cleanly over Earth's curved limb (diamond ring!)
+ *   Beat 5 (0.65 -> 0.84): Rising dawn illuminates Earth's multi-layered atmosphere and clouds
+ *   Beat 6 (0.84 -> 1.00): Serene meditative hold at the single most breathtaking sunrise composition
+ *
+ * Dedicated framing per viewport aspect ratio (Desktop 16:9, Mobile Portrait 393x852, Mobile Landscape 852x393).
+ * Purely geometric camera trajectory — NEVER alters real-time astronomy or Sun position!
+ */
 export function evaluateEarthSunrisePose(
   frame: EphemerisFrame,
   u: number,
   aspect: number,
 ): { cam: Vec3D; target: Vec3D } {
   const b = bodySunBasis(frame, 'earth');
-  const distMult = 2.15 * getAspectDistanceMultiplier(aspect, true);
+  const isPortrait = aspect < 0.85;
+  const isWideLandscape = aspect > 1.78;
+  const aspectK = isPortrait ? Math.min(1.52, 0.78 + 0.36 / Math.max(aspect, 0.44)) : 1.0;
 
-  // Angle from antisolar axis (-sunDir) sweeps smoothly across Earth's horizon cone (~0.48 rad):
-  // beta = 0.14: Sun 100% occluded behind Earth (vis = 0.0)
-  // beta ~ 0.48: Sun kissing Earth's curved dawn atmosphere limb (vis ~ 0.35)
-  // beta = 0.88: Full golden Sun risen cleanly inside right-third above Earth's curved horizon (vis = 1.0)
-  const beta = 0.14 + u * 0.74;
-  const az = Math.PI - beta;
-  const elev = 0.08 + Math.sin(u * Math.PI) * 0.08;
-  const cam = orbitalPoint(b, distMult, az, elev);
+  // Smooth C2 continuous ISS orbital distance profile:
+  // Starts at 2.48 R (night + glowing cities), arcs gracefully closer to Earth's curved horizon (1.88 R),
+  // then lifts subtly to 2.14 R as sunlight sweeps across the atmosphere & clouds!
+  const approachPhase = smootherstep01((u - 0.06) / 0.36);
+  const liftPhase = smootherstep01((u - 0.56) / 0.36);
+  const baseDist = (2.48 - 0.60 * approachPhase + 0.26 * liftPhase) * aspectK;
 
-  const portraitUp = aspect < 1.0 ? 0.24 : 0.10;
+  // Exact Earth angular limb radius as seen from current orbital distance
+  const phiLimb = Math.asin(Math.min(0.92, 1.0 / baseDist));
+  const distEarthSun = Math.max(10, len(sub(frame.sun.worldPos, frame.earth.worldPos)));
+  const sunParallax = Math.atan((baseDist * b.r * Math.sin(phiLimb)) / distEarthSun);
+
+  // Piecewise smooth angular offset relative to Earth's exact limb:
+  //   Beat 1-3 (u=0.00..0.48): -0.30 rad -> -0.024 rad (100% occluded, pre-dawn horizon ignites!)
+  //   Beat 4   (u=0.48..0.62): -0.024 rad -> +0.024 rad (slow 6.5s Diamond-Ring First Light crossing!)
+  //   Beat 5   (u=0.62..0.84): +0.024 rad -> +0.092 rad (rising compact Sun illuminates atmosphere & clouds)
+  //   Beat 6   (u=0.84..1.00): +0.092 rad -> +0.106 rad (serene meditative hold at golden sunrise!)
+  let limbOffset: number;
+  if (u < 0.48) {
+    const p = smootherstep01(u / 0.48);
+    limbOffset = -0.30 + p * 0.276;
+  } else if (u < 0.62) {
+    const p = (u - 0.48) / 0.14;
+    limbOffset = -0.024 + p * 0.048;
+  } else if (u < 0.84) {
+    const p = smootherstep01((u - 0.62) / 0.22);
+    limbOffset = 0.024 + p * 0.068;
+  } else {
+    const p = smootherstep01((u - 0.84) / 0.16);
+    limbOffset = 0.092 + p * 0.014;
+  }
+
+  // Exact 3D angular separation gamma from antisolar axis (-sunDir) along slightly inclined orbital plane
+  const gamma = Math.max(0.06, phiLimb + sunParallax + limbOffset);
+  const orbitTilt = 0.12;
+  const lateralDir = add(scale(b.right, Math.cos(orbitTilt)), scale(b.up, Math.sin(orbitTilt)));
+  const camDir = add(scale(b.sunDir, -Math.cos(gamma)), scale(lateralDir, Math.sin(gamma)));
+  const cam = add(b.pos, scale(camDir, baseDist * b.r));
+
+  const sweepCurve = smootherstep01(u);
+
+  // Aim directly along Earth's glowing sunrise limb so Earth's curved horizon fills the left/lower half
+  // while the compact rising Sun emerges right inside the center-right negative space (NEVER clipped off-screen!)
+  const limbGazeMult = isPortrait
+    ? 0.56 + sweepCurve * 0.28
+    : isWideLandscape
+      ? 0.72 + sweepCurve * 0.26
+      : 0.74 + sweepCurve * 0.24;
+  const lookUpMult = isPortrait
+    ? 0.24 + liftPhase * 0.08
+    : isWideLandscape
+      ? 0.06 + liftPhase * 0.04
+      : 0.05 + liftPhase * 0.06;
+  const lookSunMult = 0.24 + sweepCurve * 0.26;
+
   const lookOffset = add(
-    add(scale(b.right, b.r * (aspect < 1.0 ? 0.18 : 0.48 + u * 0.16)), scale(b.up, b.r * portraitUp)),
-    scale(b.sunDir, b.r * (0.22 + u * 0.28)),
+    add(scale(lateralDir, b.r * limbGazeMult), scale(b.up, b.r * lookUpMult)),
+    scale(b.sunDir, b.r * lookSunMult),
   );
   return { cam, target: add(b.pos, lookOffset) };
 }
@@ -187,13 +247,13 @@ const SHOTS: RoamShotDefinition[] = [
   // ===================== EARTH PROTAGONIST SCENES (~60% WEIGHT) =====================
   {
     id: 'earth-orbital-sunrise',
-    titleZh: '軌道黎明',
-    subtitleZh: '地球日出 · 大氣散射與晨曦初現',
+    titleZh: '地球軌道日出',
+    subtitleZh: '國際太空站視角 · 大氣散射與晨曦初現',
     focusBody: 'earth',
     isEarthHero: true,
     isIntimateCloseup: true,
-    durationSec: 32,
-    transitionSec: 6.5,
+    durationSec: 46,
+    transitionSec: 5.5,
     evaluate(frame, t, _scale, aspect) {
       return evaluateEarthSunrisePose(frame, t, aspect);
     },
@@ -508,32 +568,37 @@ export class AutoRoamDirector {
     currentTarget: Vec3D,
     currentFocusBody: BodyId | null,
     forcedShotId?: string,
+    instantStart = false,
   ): void {
     this.active = true;
     this.fromCam = { ...currentCam };
     this.fromTarget = { ...currentTarget };
-    this.transitionElapsed = 0;
     this.shotElapsed = 0;
     this.shotSeed = Math.random();
 
     if (forcedShotId) {
       const idx = SHOTS.findIndex((s) => s.id === forcedShotId);
       this.currentShotIndex = idx >= 0 ? idx : 0;
-    } else if (currentFocusBody === 'earth') {
-      // Begin smoothly with one of Earth's signature cinematic moments (sunrise, aurora, or limb glide)
-      const heroIds = ['earth-orbital-sunrise', 'earth-polar-aurora', 'earth-limb-glide'];
-      const chosenId = heroIds[Math.floor(Math.random() * heroIds.length)];
-      const idx = SHOTS.findIndex((s) => s.id === chosenId);
-      this.currentShotIndex = idx >= 0 ? idx : 0;
     } else {
-      const matchIdx = currentFocusBody
-        ? SHOTS.findIndex((s) => s.focusBody === currentFocusBody)
-        : -1;
-      this.currentShotIndex = matchIdx >= 0 ? matchIdx : this.pickNextShotIndex();
+      // Auto-roam always prioritizes the two flagship Earth scenes first (Earth Sunrise & Earth Aurora)!
+      const sunriseIdx = SHOTS.findIndex((s) => s.id === 'earth-orbital-sunrise');
+      const auroraIdx = SHOTS.findIndex((s) => s.id === 'earth-polar-aurora');
+      if (this.totalShotCounter === 0 && sunriseIdx >= 0) {
+        this.currentShotIndex = sunriseIdx;
+      } else if (!this.recentHistory.includes(sunriseIdx) && Math.random() < 0.55) {
+        this.currentShotIndex = sunriseIdx;
+      } else if (!this.recentHistory.includes(auroraIdx)) {
+        this.currentShotIndex = auroraIdx;
+      } else if (currentFocusBody === 'earth') {
+        this.currentShotIndex = sunriseIdx >= 0 ? sunriseIdx : 0;
+      } else {
+        this.currentShotIndex = this.pickNextShotIndex();
+      }
     }
 
     this.recordHistory(this.currentShotIndex);
-    this.transitionDuration = Math.min(5.5, SHOTS[this.currentShotIndex].transitionSec);
+    this.transitionDuration = instantStart ? 0.01 : Math.min(4.8, SHOTS[this.currentShotIndex].transitionSec);
+    this.transitionElapsed = instantStart ? this.transitionDuration : 0;
   }
 
   public stop(): void {
@@ -558,8 +623,10 @@ export class AutoRoamDirector {
     }
 
     const t = Math.min(1, this.shotElapsed / shot.durationSec);
-    // Gentle ease-in-out on shot motion for lyrical camera acceleration & deceleration
-    const easedT = 0.12 * t + 0.88 * smootherstep01(t);
+    // Earth Orbital Sunrise already implements its own dedicated 6-beat cinematic easing curve;
+    // other shots apply gentle lyrical ease-in-out
+    const easedT =
+      shot.id === 'earth-orbital-sunrise' ? t : 0.12 * t + 0.88 * smootherstep01(t);
     const desired = shot.evaluate(frame, easedT, scaleMode, aspect, this.shotSeed);
 
     let outCam = desired.cam;

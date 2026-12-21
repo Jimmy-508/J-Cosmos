@@ -121,6 +121,7 @@ export class SolarSystem {
   private currentScaleMode: ScaleMode = 'viewing';
   private lastOrbitDateMs = 0;
   public lastSunVisibility = 1.0;
+  public lastSunRenderRadius = 10.0;
 
   private readonly _vSun = new THREE.Vector3();
   private readonly _vCam = new THREE.Vector3();
@@ -636,7 +637,27 @@ export class SolarSystem {
       this.rebuildOrbitLines(new Date(simEpochMs), scaleMode);
     }
 
-    // 1. Floating-Origin body placement
+    // 1. Floating-Origin body placement + realistic perspective-matched Sun radius in Viewing Scale
+    // Prevents the Sun from appearing like an unnaturally huge yellow balloon behind Earth during sunrise!
+    let sunRenderR = frame.sun.worldRadius;
+    if (scaleMode === 'viewing' && focusBody && focusBody !== 'sun') {
+      const fState = frame[focusBody];
+      const camDx = camera.position.x - (fState.worldPos.x - originWorld.x);
+      const camDy = camera.position.y - (fState.worldPos.y - originWorld.y);
+      const camDz = camera.position.z - (fState.worldPos.z - originWorld.z);
+      const camToFocus = Math.hypot(camDx, camDy, camDz);
+      const distFocusToSun = Math.hypot(
+        fState.worldPos.x - frame.sun.worldPos.x,
+        fState.worldPos.y - frame.sun.worldPos.y,
+        fState.worldPos.z - frame.sun.worldPos.z,
+      );
+      // Smooth blend: close planetary orbit uses realistic ~2.3° ISS telephoto Sun angular diameter
+      const closeFactor = 1.0 - THREE.MathUtils.smoothstep(camToFocus / Math.max(fState.worldRadius, 0.1), 4.5, 16.0);
+      const realisticSunR = Math.min(frame.sun.worldRadius, Math.max(1.15, distFocusToSun * 0.021));
+      sunRenderR = THREE.MathUtils.lerp(frame.sun.worldRadius, realisticSunR, closeFactor);
+    }
+    this.lastSunRenderRadius = sunRenderR;
+
     for (const id of BODY_ORDER) {
       const state = frame[id];
       const node = this.nodes[id];
@@ -645,7 +666,7 @@ export class SolarSystem {
         state.worldPos.y - originWorld.y,
         state.worldPos.z - originWorld.z,
       );
-      node.root.scale.setScalar(state.worldRadius);
+      node.root.scale.setScalar(id === 'sun' ? sunRenderR : state.worldRadius);
       node.bodyMesh.quaternion.copy(state.orientation);
     }
 
@@ -678,7 +699,7 @@ export class SolarSystem {
     }
 
     // 2. Exact analytical Sun visibility [0..1] + zero-pierce depth-tested flare billboard!
-    const visibility = this.computeSunVisibility(frame, originWorld, camera);
+    const visibility = this.computeSunVisibility(frame, originWorld, camera, sunRenderR);
     this.lastSunVisibility = visibility;
 
     this.sunPhotoMat.uniforms.uTime.value = elapsedSec;
@@ -688,20 +709,19 @@ export class SolarSystem {
     this.sunFlareMat.uniforms.uVisibility.value = visibility;
 
     const camDistToSun = camera.position.distanceTo(sunPos);
-    const sunR = frame.sun.worldRadius;
-    // Place flare quad just outside the Sun's front hemisphere (1.06 * sunR toward camera).
-    // Any opaque planet (Earth/Moon/Saturn) between camera and Sun has strictly smaller Z depth,
-    // so hardware depthTest: true + logarithmicDepthBuffer prevents ANY flare bleed-through!
+    const sunR = sunRenderR;
+    // Place flare quad just outside the Sun's front hemisphere (1.08 * sunR toward camera).
+    // Hardware depthTest: true + logarithmicDepthBuffer guarantees ZERO flare piercing through Earth!
     this._vSunToCam.subVectors(camera.position, sunPos).normalize();
-    this.sunFlareMesh.position.copy(sunPos).addScaledVector(this._vSunToCam, sunR * 1.06);
+    this.sunFlareMesh.position.copy(sunPos).addScaledVector(this._vSunToCam, sunR * 1.08);
     this.sunFlareMesh.quaternion.copy(camera.quaternion);
-    const flareWorldSize = Math.max(sunR * 5.6, Math.min(camDistToSun * 0.22, sunR * 22.0));
+    const flareWorldSize = Math.max(sunR * 7.5, Math.min(camDistToSun * 0.24, sunR * 18.0));
     this.sunFlareMesh.scale.setScalar(flareWorldSize);
     this.sunFlareMesh.visible = visibility > 0.002;
     this.sunFlareMat.uniforms.uIntensity.value = THREE.MathUtils.clamp(
-      1.08 - THREE.MathUtils.smoothstep(camDistToSun, sunR * 2.2, sunR * 6.0) * 0.24,
-      0.68,
-      1.08,
+      1.12 - THREE.MathUtils.smoothstep(camDistToSun, sunR * 3.0, sunR * 8.0) * 0.16,
+      0.78,
+      1.14,
     );
 
     // 3. Earth uniforms (surface, clouds, optical-path atmosphere, 16-curtain living aurora)
@@ -805,6 +825,7 @@ export class SolarSystem {
     frame: EphemerisFrame,
     originWorld: Vec3D,
     camera: THREE.PerspectiveCamera,
+    effectiveSunRadius?: number,
   ): number {
     this._vCam.copy(camera.position);
     this._vSun.set(
@@ -821,7 +842,8 @@ export class SolarSystem {
     const camForward = this._vPole.set(0, 0, -1).applyQuaternion(camera.quaternion);
     if (camForward.dot(this._vToSun) < -0.15) return 0;
 
-    const alphaSun = Math.asin(Math.min(0.9999, frame.sun.worldRadius / distSun));
+    const sunR = effectiveSunRadius ?? frame.sun.worldRadius;
+    const alphaSun = Math.asin(Math.min(0.9999, sunR / distSun));
     let minVis = 1.0;
 
     for (const id of BODY_ORDER) {

@@ -13,13 +13,17 @@ import {
   Ruler,
   Settings,
   Sparkles,
+  Sunrise,
   Tag,
+  Wind,
 } from 'lucide-react';
 import { BODIES, BODY_ORDER } from '../data/bodies';
 import { TIME_SPEED_PRESETS } from '../engine/time/TimeEngine';
 import type {
   AppSettings,
   BodyId,
+  FeaturedSceneId,
+  OfflineStatusState,
   RuntimeStats,
   TimeSnapshot,
 } from '../types/cosmos';
@@ -32,10 +36,12 @@ interface GlassDockProps {
   focusBody: BodyId | null;
   timeSnapshot: TimeSnapshot;
   stats: RuntimeStats;
+  offlineStatus: OfflineStatusState;
   hidden: boolean;
   isFullscreen: boolean;
   onSettingsChange: (next: AppSettings) => void;
   onSelectBody: (id: BodyId) => void;
+  onSelectFeaturedScene: (scene: FeaturedSceneId) => void;
   onOverview: () => void;
   onTogglePause: () => void;
   onSetTimeScale: (scale: number) => void;
@@ -66,10 +72,12 @@ export const GlassDock: React.FC<GlassDockProps> = ({
   focusBody,
   timeSnapshot,
   stats,
+  offlineStatus,
   hidden,
   isFullscreen,
   onSettingsChange,
   onSelectBody,
+  onSelectFeaturedScene,
   onOverview,
   onTogglePause,
   onSetTimeScale,
@@ -103,17 +111,46 @@ export const GlassDock: React.FC<GlassDockProps> = ({
       {!hidden && openPopover === 'targets' && (
         <div className="dock-popover glass-panel">
           <div className="popover-title">
-            <span>星體導覽</span>
+            <span>精選觀賞場景</span>
+          </div>
+          <div className="featured-scene-grid">
             <button
               type="button"
-              className={`pill-btn ${focusBody === null ? 'active' : ''}`}
+              className="featured-scene-btn"
+              onClick={() => {
+                onSelectFeaturedScene('earth-sunrise');
+                setOpenPopover(null);
+              }}
+            >
+              <Sunrise size={14} />
+              <span>地球日出</span>
+            </button>
+            <button
+              type="button"
+              className="featured-scene-btn"
+              onClick={() => {
+                onSelectFeaturedScene('earth-aurora');
+                setOpenPopover(null);
+              }}
+            >
+              <Wind size={14} />
+              <span>地球極光</span>
+            </button>
+            <button
+              type="button"
+              className={`featured-scene-btn ${focusBody === null ? 'active' : ''}`}
               onClick={() => {
                 onOverview();
                 setOpenPopover(null);
               }}
             >
-              太陽系全景
+              <Globe size={14} />
+              <span>太陽系全景</span>
             </button>
+          </div>
+
+          <div className="popover-title" style={{ marginTop: 12 }}>
+            <span>星體導覽</span>
           </div>
           <div className="body-grid">
             {BODY_ORDER.map((id) => {
@@ -132,7 +169,12 @@ export const GlassDock: React.FC<GlassDockProps> = ({
                     className="body-swatch"
                     style={{ backgroundColor: meta.accentColor }}
                   />
-                  <span>{meta.nameZh}</span>
+                  <span className="body-chip-text">
+                    <span className="body-name-main">{meta.nameZh}</span>
+                    {meta.aliasZh && (
+                      <span className="body-name-alias">{meta.aliasZh}</span>
+                    )}
+                  </span>
                 </button>
               );
             })}
@@ -216,7 +258,12 @@ export const GlassDock: React.FC<GlassDockProps> = ({
       )}
 
       {!hidden && openPopover === 'settings' && (
-        <SettingsPanel settings={settings} stats={stats} onChange={onSettingsChange} />
+        <SettingsPanel
+          settings={settings}
+          stats={stats}
+          offlineStatus={offlineStatus}
+          onChange={onSettingsChange}
+        />
       )}
 
       {/* Floating Minimal Glass Toolbar */}

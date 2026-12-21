@@ -40,6 +40,8 @@ export class CameraController {
 
   private camWorld: Vec3D = { x: 0, y: 0, z: 10 };
   private lookWorld: Vec3D = { x: 0, y: 0, z: 0 };
+  /** Preserves intentional off-center look offset during QA/verification stills until user flies elsewhere */
+  private customLookOffset: Vec3D | null = null;
 
   private flightElapsed = 0;
   private flightDuration = 2.1;
@@ -137,11 +139,17 @@ export class CameraController {
     this.roamDirector.stop();
     this.mode = 'free';
     this.focusBody = 'earth';
-    const u = stage === 'occluded' ? 0.02 : stage === 'partial' ? 0.45 : 0.96;
+    // Beat 3 occluded (u=0.38 -> glowing pre-dawn limb, vis=0), Beat 4 partial (u=0.55 -> First Light!), Beat 5/6 full (u=0.88)
+    const u = stage === 'occluded' ? 0.38 : stage === 'partial' ? 0.55 : 0.88;
     const pose = evaluateEarthSunrisePose(frame, u, this.viewportAspect);
     this.camWorld = enforceCollisionSafety(pose.cam, frame);
     this.lookWorld = { ...pose.target };
     this.anchorWorld = { ...frame.earth.worldPos };
+    this.customLookOffset = {
+      x: pose.target.x - frame.earth.worldPos.x,
+      y: pose.target.y - frame.earth.worldPos.y,
+      z: pose.target.z - frame.earth.worldPos.z,
+    };
     this.syncSphericalFromPose();
   }
 
@@ -153,10 +161,16 @@ export class CameraController {
     this.camWorld = enforceCollisionSafety(pose.cam, frame);
     this.lookWorld = { ...pose.target };
     this.anchorWorld = { ...frame.earth.worldPos };
+    this.customLookOffset = {
+      x: pose.target.x - frame.earth.worldPos.x,
+      y: pose.target.y - frame.earth.worldPos.y,
+      z: pose.target.z - frame.earth.worldPos.z,
+    };
     this.syncSphericalFromPose();
   }
 
   public flyToBody(id: BodyId, frame: EphemerisFrame): void {
+    this.customLookOffset = null;
     if (this.mode === 'roam') {
       this.roamDirector.stop();
     }
@@ -192,6 +206,7 @@ export class CameraController {
   }
 
   public flyToOverview(frame: EphemerisFrame, scaleMode: ScaleMode): void {
+    this.customLookOffset = null;
     if (this.mode === 'roam') {
       this.roamDirector.stop();
     }
@@ -234,10 +249,10 @@ export class CameraController {
     }
   }
 
-  public enterAutoRoam(forcedShotId?: string): void {
+  public enterAutoRoam(forcedShotId?: string, instantStart = false): void {
     if (this.mode === 'roam' && !forcedShotId) return;
     this.mode = 'roam';
-    this.roamDirector.start(this.camWorld, this.lookWorld, this.focusBody, forcedShotId);
+    this.roamDirector.start(this.camWorld, this.lookWorld, this.focusBody, forcedShotId, instantStart);
   }
 
   public exitAutoRoamSeamlessly(frame: EphemerisFrame): void {
@@ -314,9 +329,15 @@ export class CameraController {
     } else {
       const center = this.focusBody ? frame[this.focusBody].worldPos : frame.sun.worldPos;
       const bodyR = this.focusBody ? frame[this.focusBody].worldRadius : 10;
-      const desiredLook = this.focusBody
-        ? this.computeResponsiveAnchor(center, bodyR)
-        : center;
+      const desiredLook = this.customLookOffset
+        ? {
+            x: center.x + this.customLookOffset.x,
+            y: center.y + this.customLookOffset.y,
+            z: center.z + this.customLookOffset.z,
+          }
+        : this.focusBody
+          ? this.computeResponsiveAnchor(center, bodyR)
+          : center;
 
       const minR = this.focusBody
         ? bodyR * (this.focusBody === 'sun' ? 1.8 : 1.38)

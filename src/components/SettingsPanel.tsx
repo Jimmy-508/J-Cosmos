@@ -4,6 +4,7 @@ import type {
   ClockColorPreset,
   ClockPosition,
   FpsLimit,
+  OfflineStatusState,
   QualityTier,
   RuntimeStats,
 } from '../types/cosmos';
@@ -11,6 +12,7 @@ import type {
 interface SettingsPanelProps {
   settings: AppSettings;
   stats: RuntimeStats;
+  offlineStatus: OfflineStatusState;
   onChange: (next: AppSettings) => void;
 }
 
@@ -37,7 +39,12 @@ const CLOCK_COLORS: Array<{ id: ClockColorPreset; label: string }> = [
   { id: 'aurora-ice', label: '極光青' },
 ];
 
-export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, stats, onChange }) => {
+export const SettingsPanel: React.FC<SettingsPanelProps> = ({
+  settings,
+  stats,
+  offlineStatus,
+  onChange,
+}) => {
   const update = (patch: Partial<AppSettings>) => onChange({ ...settings, ...patch });
   const updateClock = (patch: Partial<AppSettings['clock']>) =>
     onChange({ ...settings, clock: { ...settings.clock, ...patch } });
@@ -328,11 +335,46 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, stats, o
         )}
       </div>
 
-      {/* 5. Ephemeris & Credits */}
+      {/* 5. Offline PWA Status & Ephemeris Attribution */}
       <div className="settings-section">
-        <div className="settings-section-title">J-Cosmos V1.1 — 天文引擎與材質授權</div>
+        <div className="settings-section-title">離線運作狀態 (PWA)</div>
+        <div className="settings-row">
+          <span>快取狀態</span>
+          <span
+            style={{
+              fontSize: 11.5,
+              color:
+                offlineStatus.phase === 'ready' || offlineStatus.phase === 'offline'
+                  ? '#9ee6c2'
+                  : 'var(--accent-champagne)',
+            }}
+          >
+            {offlineStatus.phase === 'downloading'
+              ? `下載中 ${offlineStatus.percent}% (${offlineStatus.loaded}/${offlineStatus.total})`
+              : offlineStatus.phase === 'offline'
+                ? '目前為離線模式（正常運作）'
+                : offlineStatus.phase === 'ready'
+                  ? '已可離線使用'
+                  : offlineStatus.phase === 'unsupported'
+                    ? '此瀏覽器不支援 Service Worker'
+                    : '檢查離線快取中…'}
+          </span>
+        </div>
+        {offlineStatus.cacheVersion && (
+          <div className="settings-row">
+            <span>快取版本</span>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              {offlineStatus.cacheVersion}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* 6. Ephemeris & Credits */}
+      <div className="settings-section">
+        <div className="settings-section-title">J-Cosmos V1.2 — 天文引擎與材質授權</div>
         <p style={{ fontSize: 11, lineHeight: 1.55, color: 'var(--text-muted)' }}>
-          天文運算採 <strong style={{ color: 'var(--text-secondary)' }}>astronomy-engine</strong>（VSOP87 行星理論、ELP/MPP02 月球理論、IAU 2006/2000A 地球自轉 GAST、Meeus 伽利略衛星理論）及 IAU 2018 軸向自轉元素（適用 1900–2100 年，精度 ±1 角分內）。雲層、極光與流星均為藝術化即時物理近似模擬。材質來源：Solar System Scope (INOVE, CC BY 4.0)。
+          天文運算採 <strong style={{ color: 'var(--text-secondary)' }}>astronomy-engine</strong>（VSOP87 行星理論、ELP/MPP02 月球理論、IAU 2006/2000A 地球自轉 GAST、Meeus 伽利略衛星理論）及 IAU 2018 軸向自轉元素（適用 1900–2100 年，精度 ±1 角分內）。支援完整離線 PWA 與自託管 OFL 1.1 字型。雲層、極光與流星均為藝術化即時物理近似模擬。材質來源：Solar System Scope (INOVE, CC BY 4.0)。
         </p>
       </div>
     </div>

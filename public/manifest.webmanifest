@@ -1,0 +1,27 @@
+{
+  "id": "/J-Cosmos/",
+  "name": "J-Cosmos — 即時宇宙探索",
+  "short_name": "J-Cosmos",
+  "description": "具備電影級視覺美學、真實天文時間同步、地球軌道日出與極光自動漫遊的即時 3D 宇宙探索與動態時鐘系統。",
+  "start_url": "/J-Cosmos/",
+  "scope": "/J-Cosmos/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#020309",
+  "theme_color": "#020309",
+  "lang": "zh-Hant",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

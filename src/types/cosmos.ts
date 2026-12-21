@@ -75,9 +75,22 @@ export interface TimeSnapshot {
   isRealTime: boolean;
 }
 
+export type FeaturedSceneId = 'earth-sunrise' | 'earth-aurora';
+
+export interface OfflineStatusState {
+  phase: 'checking' | 'downloading' | 'ready' | 'offline' | 'unsupported';
+  loaded: number;
+  total: number;
+  percent: number;
+  cacheVersion?: string;
+  isNavigatorOffline: boolean;
+}
+
 export interface BodyMetadata {
   id: BodyId;
   nameZh: string;
+  /** Optional bracketed alias displayed as an unbreakable secondary text block, e.g. '（歐羅巴）' */
+  aliasZh?: string;
   nameEn: string;
   category: 'star' | 'planet' | 'moon';
   parentId?: BodyId;

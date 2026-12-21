@@ -32,17 +32,23 @@ function measureEarthSunriseVisibility(u: number, aspect: number): number {
 
   const dotVal = (toSunX * toEarthX + toSunY * toEarthY + toSunZ * toEarthZ) / (dSun * dEarth);
   const sep = Math.acos(Math.max(-1, Math.min(1, dotVal)));
-  const alphaSun = Math.asin(Math.min(0.9999, sun.worldRadius / dSun));
+  const distEarthSun = Math.hypot(
+    earth.worldPos.x - sun.worldPos.x,
+    earth.worldPos.y - sun.worldPos.y,
+    earth.worldPos.z - sun.worldPos.z,
+  );
+  const realisticSunR = Math.min(sun.worldRadius, Math.max(1.15, distEarthSun * 0.021));
+  const alphaSun = Math.asin(Math.min(0.9999, realisticSunR / dSun));
   const alphaEarth = Math.asin(Math.min(0.9999, earth.worldRadius / dEarth));
   return computeCircleVisibleFraction(alphaSun, alphaEarth, sep);
 }
 
-const visOccluded = measureEarthSunriseVisibility(0.02, 16 / 9);
-const visPartial = measureEarthSunriseVisibility(0.48, 16 / 9);
-const visFull = measureEarthSunriseVisibility(0.96, 16 / 9);
-console.log(`  Stage A (Fully Occluded behind Earth, u=0.02): vis = ${visOccluded.toFixed(4)} (expected 0.0000)`);
-console.log(`  Stage B (Partial Sunrise Emergence,  u=0.48): vis = ${visPartial.toFixed(4)} (expected 0.05..0.90)`);
-console.log(`  Stage C (Full Sun Above Horizon,     u=0.96): vis = ${visFull.toFixed(4)} (expected 1.0000)`);
+const visOccluded = measureEarthSunriseVisibility(0.36, 16 / 9);
+const visPartial = measureEarthSunriseVisibility(0.54, 16 / 9);
+const visFull = measureEarthSunriseVisibility(0.88, 16 / 9);
+console.log(`  Stage A (Pre-Dawn Occluded behind Earth, u=0.36): vis = ${visOccluded.toFixed(4)} (expected 0.0000)`);
+console.log(`  Stage B (First-Light Sunrise Emergence, u=0.54): vis = ${visPartial.toFixed(4)} (expected 0.05..0.95)`);
+console.log(`  Stage C (Full Compact Sun Above Horizon, u=0.88): vis = ${visFull.toFixed(4)} (expected 1.0000)`);
 
 if (visOccluded > 0.001 || visPartial < 0.05 || visPartial > 0.95 || visFull < 0.99) {
   console.error('SUNRISE OCCLUSION VERIFICATION FAILED!');

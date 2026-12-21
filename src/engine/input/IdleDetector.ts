@@ -50,6 +50,15 @@ export class IdleDetector {
     }
   }
 
+  /** Marks detector as idle without invoking onIdle (used when launching a direct featured scene). */
+  public enterIdleSilently(): void {
+    if (this.timerId !== null) {
+      window.clearTimeout(this.timerId);
+      this.timerId = null;
+    }
+    this.isIdle = true;
+  }
+
   public notifyActivity(): void {
     this.lastActivityMs = Date.now();
     if (this.isIdle) {

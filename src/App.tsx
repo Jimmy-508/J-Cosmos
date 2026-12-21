@@ -3,11 +3,15 @@ import { BodyTelemetryPill } from './components/BodyTelemetryPill';
 import { ClockOverlay } from './components/ClockOverlay';
 import { GlassDock } from './components/GlassDock';
 import { LabelsOverlay } from './components/LabelsOverlay';
+import { OfflineToast } from './components/OfflineToast';
 import { CosmosEngine } from './engine/CosmosEngine';
+import { OfflineManager } from './engine/pwa/OfflineManager';
 import type {
   AppSettings,
   BodyId,
   BodyTelemetry,
+  FeaturedSceneId,
+  OfflineStatusState,
   ProjectedLabel,
   RuntimeStats,
   TimeSnapshot,
@@ -21,11 +25,11 @@ const DEFAULT_SETTINGS: AppSettings = {
   fpsLimit: 60,
   showLabels: false,
   showOrbits: true,
-  showMeteors: true, // Subtle low-frequency shooting stars enabled by default in V1.1
+  showMeteors: true,
   clock: {
     enabled: true,
     format24h: true,
-    showSeconds: false, // HH:MM primary focal point; seconds optional secondary element
+    showSeconds: false,
     position: 'top-right',
     size: 'md',
     colorPreset: 'champagne',
@@ -33,12 +37,12 @@ const DEFAULT_SETTINGS: AppSettings = {
     antiBurnIn: true,
   },
   audio: {
-    enabled: false, // Silent by default
+    enabled: false,
     volume: 0.35,
   },
   autoRoam: {
     enabled: true,
-    idleSeconds: 10, // Default 10s idle auto-roam
+    idleSeconds: 10,
   },
 };
 
@@ -69,6 +73,13 @@ export const App: React.FC = () => {
   const [isIdle, setIsIdle] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [labels, setLabels] = useState<ProjectedLabel[]>([]);
+  const [offlineStatus, setOfflineStatus] = useState<OfflineStatusState>({
+    phase: 'checking',
+    loaded: 0,
+    total: 0,
+    percent: 0,
+    isNavigatorOffline: typeof navigator !== 'undefined' ? !navigator.onLine : false,
+  });
   const [timeSnapshot, setTimeSnapshot] = useState<TimeSnapshot>(() => {
     const now = Date.now();
     return {
@@ -87,6 +98,7 @@ export const App: React.FC = () => {
     clockBackdropLuminance: 0,
   });
 
+  // Boot 3D Cosmos Engine
   useEffect(() => {
     const host = canvasHostRef.current;
     if (!host) return;
@@ -106,6 +118,17 @@ export const App: React.FC = () => {
       engineRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Boot Offline PWA Service Worker Manager
+  useEffect(() => {
+    const mgr = new OfflineManager();
+    const unsub = mgr.subscribe(setOfflineStatus);
+    mgr.start();
+    return () => {
+      unsub();
+      mgr.dispose();
+    };
   }, []);
 
   const handleSettingsChange = useCallback((next: AppSettings) => {
@@ -138,6 +161,10 @@ export const App: React.FC = () => {
 
   const handleSelectBody = useCallback((id: BodyId) => {
     engineRef.current?.flyToBody(id);
+  }, []);
+
+  const handleSelectFeaturedScene = useCallback((scene: FeaturedSceneId) => {
+    engineRef.current?.playFeaturedScene(scene);
   }, []);
 
   const handleOverview = useCallback(() => {
@@ -192,6 +219,8 @@ export const App: React.FC = () => {
         backdropLuminance={stats.clockBackdropLuminance}
       />
 
+      <OfflineToast status={offlineStatus} hidden={isIdle} />
+
       <BodyTelemetryPill
         focusBody={focusBody}
         telemetry={telemetry}
@@ -208,10 +237,12 @@ export const App: React.FC = () => {
         focusBody={focusBody}
         timeSnapshot={timeSnapshot}
         stats={stats}
+        offlineStatus={offlineStatus}
         hidden={isIdle}
         isFullscreen={isFullscreen}
         onSettingsChange={handleSettingsChange}
         onSelectBody={handleSelectBody}
+        onSelectFeaturedScene={handleSelectFeaturedScene}
         onOverview={handleOverview}
         onTogglePause={handleTogglePause}
         onSetTimeScale={handleSetTimeScale}

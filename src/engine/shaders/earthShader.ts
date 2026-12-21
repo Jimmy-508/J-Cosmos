@@ -324,8 +324,8 @@ export function createEarthAtmosphereMaterial(): THREE.ShaderMaterial {
         float segLen = tEnd - tStart;
         if (segLen <= 0.0) discard;
 
-        // 6-step optical-path integration through exponential atmosphere density
-        const int STEPS = 6;
+        // 8-step optical-path integration with separate Rayleigh (high blue) & Mie (dense low golden-amber horizon) scale heights
+        const int STEPS = 8;
         float dt = segLen / float(STEPS);
         float shellThickness = max(uAtmosRadius - uEarthRadius, 1e-4);
 
@@ -334,11 +334,18 @@ export function createEarthAtmosphereMaterial(): THREE.ShaderMaterial {
         float accumNight = 0.0;
 
         float cosTheta = dot(rd, L);
-        // Henyey-Greenstein Mie forward scattering phase function (g = 0.76)
-        float g = 0.76;
-        float g2 = g * g;
-        float miePhase = (1.0 - g2) / max(0.04, spow(1.0 + g2 - 2.0 * g * cosTheta, 1.5)) * 0.14;
+        // Dual Henyey-Greenstein Mie forward scattering: broad warm horizon halo + tight intense sunrise peak
+        float gBroad = 0.68;
+        float gTight = 0.90;
+        float mieBroad = (1.0 - gBroad * gBroad) / max(0.04, spow(1.0 + gBroad * gBroad - 2.0 * gBroad * cosTheta, 1.5)) * 0.11;
+        float mieTight = (1.0 - gTight * gTight) / max(0.015, spow(1.0 + gTight * gTight - 2.0 * gTight * cosTheta, 1.5)) * 0.055;
+        float miePhase = mieBroad + mieTight;
         float rayleighPhase = 0.75 * (1.0 + cosTheta * cosTheta);
+
+        // Horizon grazing factor boosts optical path richness when skimming tangentially along Earth's curved limb
+        vec3 midP = ro + rd * (0.5 * (tStart + tEnd));
+        float minAltNorm = clamp((length(midP) - uEarthRadius) / shellThickness, 0.0, 1.0);
+        float horizonBoost = 1.0 + 0.55 * exp(-minAltNorm * 4.5);
 
         for (int i = 0; i < STEPS; i++) {
           float t = tStart + (float(i) + 0.5) * dt;
@@ -346,63 +353,61 @@ export function createEarthAtmosphereMaterial(): THREE.ShaderMaterial {
           float r = length(p);
           float hNorm = clamp((r - uEarthRadius) / shellThickness, 0.0, 1.0);
 
-          // Exponential atmospheric density falloff with altitude
-          float densityR = exp(-hNorm * 4.4);
-          float densityM = exp(-hNorm * 7.2);
+          // Physically inspired dual exponential density: taller Rayleigh blue deck + razor-thin dense Mie lower dawn layer
+          float densityR = exp(-hNorm * 3.9);
+          float densityM = exp(-hNorm * 9.2);
 
           vec3 pDir = p / max(r, 1e-5);
           float sunElev = dot(pDir, L);
 
-          // Soft atmospheric sunset refraction allows sunlight to bend slightly past geometric terminator
-          float sunVis = smoothstep(-0.24, 0.30, sunElev);
-          float dawnBand = exp(-pow((sunElev + 0.02) / 0.22, 2.0));
+          // Atmospheric refraction allows pre-dawn twilight scatter slightly past the geometric horizon
+          float sunVis = smoothstep(-0.26, 0.28, sunElev);
+          float preDawnBand = exp(-pow((sunElev + 0.045) / 0.19, 2.0));
+          float dawnCore = exp(-pow((sunElev + 0.005) / 0.12, 2.0));
 
-          // Multi-hue altitude & sun-elevation Rayleigh palette:
-          // outer high altitude = deep sapphire, mid = cerulean, lower sunlit limb = pale cyan-warm white
-          vec3 outerIndigo = vec3(0.08, 0.25, 0.78);
-          vec3 midCerulean = vec3(0.24, 0.62, 1.0);
-          vec3 lowerCyan = vec3(0.66, 0.86, 1.0);
-          vec3 rayCol = mix(lowerCyan, midCerulean, smoothstep(0.05, 0.42, hNorm));
+          // Authentic ISS layered Rayleigh palette: deep cobalt outer -> vivid cerulean mid -> luminous pale cyan lower
+          vec3 outerIndigo = vec3(0.06, 0.22, 0.76);
+          vec3 midCerulean = vec3(0.22, 0.60, 1.0);
+          vec3 lowerCyan = vec3(0.72, 0.90, 1.0);
+          vec3 rayCol = mix(lowerCyan, midCerulean, smoothstep(0.06, 0.42, hNorm));
           rayCol = mix(rayCol, outerIndigo, smoothstep(0.38, 0.92, hNorm));
 
-          // Warm amber-orange-crimson extinction right along sunrise/sunset horizon
-          vec3 sunsetCol = mix(vec3(1.0, 0.52, 0.16), vec3(0.95, 0.26, 0.12), smoothstep(0.0, 0.55, hNorm));
-          vec3 localRay = mix(rayCol, sunsetCol, dawnBand * 0.72 * (1.0 - hNorm * 0.45));
+          // Lower-horizon sunset extinction: deep burnt orange-crimson -> glowing golden amber right on the horizon
+          vec3 lowRedOrange = vec3(0.95, 0.30, 0.10);
+          vec3 lowGold = vec3(1.0, 0.72, 0.34);
+          vec3 sunsetCol = mix(lowGold, lowRedOrange, smoothstep(0.04, 0.48, hNorm));
+          vec3 localRay = mix(rayCol, sunsetCol, preDawnBand * 0.74 * (1.0 - hNorm * 0.52));
 
-          accumRayleigh += localRay * densityR * (sunVis * 0.95 + dawnBand * 0.42) * dt;
+          accumRayleigh += localRay * densityR * (sunVis * 0.96 + preDawnBand * 0.52) * dt;
 
-          // Warm golden-white Mie forward halo concentrated along low sunrise/backlit limb
-          vec3 mieTint = mix(vec3(1.0, 0.88, 0.70), vec3(1.0, 0.54, 0.22), dawnBand * 0.75);
-          accumMie += mieTint * densityM * (sunVis * 0.65 + dawnBand * 0.85) * dt;
+          // Concentrated warm white-gold & fiery amber Mie forward scattering hugging the dawn horizon
+          vec3 mieTint = mix(vec3(1.0, 0.93, 0.80), vec3(1.0, 0.48, 0.16), preDawnBand * 0.68);
+          accumMie += mieTint * densityM * (sunVis * 0.55 + preDawnBand * 0.78 + dawnCore * 0.65) * dt;
 
-          // Ultra-subtle night airglow rim so dark limb feels enveloped in delicate atmosphere
           accumNight += densityR * (1.0 - sunVis) * dt;
         }
 
-        // Normalize path integral by planet radius so appearance is identical in Viewing & Astronomical scale!
-        float normScale = 1.0 / max(uEarthRadius * 0.52, 1e-5);
+        float normScale = (1.0 / max(uEarthRadius * 0.50, 1e-5)) * horizonBoost;
         vec3 col =
-          accumRayleigh * rayleighPhase * normScale * 1.15 +
-          accumMie * miePhase * normScale * 1.45 +
-          vec3(0.04, 0.10, 0.22) * accumNight * normScale * 0.14;
+          accumRayleigh * rayleighPhase * normScale * 1.12 +
+          accumMie * miePhase * normScale * 1.65 +
+          vec3(0.035, 0.095, 0.22) * accumNight * normScale * 0.12;
 
-        // Softly attenuate interior over opaque planet surface so continents stay crisp while limb glows richly
         if (hitsSurface) {
-          col *= 0.46;
+          col *= 0.44;
         }
 
-        // Smooth feathering to 0 right at the outer atmosphere boundary
         vec3 N = normalize(vWorldNormal);
-        float outerFeather = smoothstep(0.0, 0.22, clamp(dot(-N, -rd), 0.0, 1.0));
+        float outerFeather = smoothstep(0.0, 0.24, clamp(dot(-N, -rd), 0.0, 1.0));
         col *= outerFeather;
 
-        // Gentle filmic shoulder to prevent neon clipping while preserving luminous sunrise glow
-        col = col / (vec3(1.0) + col * 0.32);
+        // Smooth filmic shoulder preserves vibrant cobalt-to-gold dawn colors without harsh white clipping
+        col = col / (vec3(1.0) + col * 0.38);
 
         float alpha = clamp(max(col.r, max(col.g, col.b)), 0.0, 1.0);
         if (alpha < 0.002) discard;
 
-        gl_FragColor = vec4(col, alpha);
+        gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(5.0)), alpha);
         ${LOGDEPTH_FRAG}
       }
     `,
