@@ -8,7 +8,11 @@
 
 import { BODY_ORDER } from '../src/data/bodies';
 import { computeEphemerisFrame } from '../src/engine/astronomy/Ephemeris';
-import { AutoRoamDirector, evaluateEarthSunrisePose } from '../src/engine/camera/AutoRoamDirector';
+import {
+  AutoRoamDirector,
+  evaluateEarthAuroraDawnPose,
+  evaluateEarthSunrisePose,
+} from '../src/engine/camera/AutoRoamDirector';
 import { computeCircleVisibleFraction } from '../src/engine/scene/SolarSystem';
 import { TimeEngine } from '../src/engine/time/TimeEngine';
 
@@ -16,8 +20,9 @@ const startDate = new Date();
 const initialFrame = computeEphemerisFrame(startDate, 'viewing');
 
 console.log('=== 1. Sun-Earth Occlusion & Sunrise Visibility Verification ===');
-function measureEarthSunriseVisibility(u: number, aspect: number): number {
-  const pose = evaluateEarthSunrisePose(initialFrame, u, aspect);
+function measurePoseSunVisibility(
+  pose: { cam: { x: number; y: number; z: number } },
+): number {
   const sun = initialFrame.sun;
   const earth = initialFrame.earth;
   const toSunX = sun.worldPos.x - pose.cam.x;
@@ -32,27 +37,25 @@ function measureEarthSunriseVisibility(u: number, aspect: number): number {
 
   const dotVal = (toSunX * toEarthX + toSunY * toEarthY + toSunZ * toEarthZ) / (dSun * dEarth);
   const sep = Math.acos(Math.max(-1, Math.min(1, dotVal)));
-  const distEarthSun = Math.hypot(
-    earth.worldPos.x - sun.worldPos.x,
-    earth.worldPos.y - sun.worldPos.y,
-    earth.worldPos.z - sun.worldPos.z,
-  );
-  const realisticSunR = Math.min(sun.worldRadius, Math.max(1.35, distEarthSun * 0.026));
+  const realisticSunR = Math.min(sun.worldRadius, Math.max(1.32, dSun * 0.0255));
   const alphaSun = Math.asin(Math.min(0.9999, realisticSunR / dSun));
   const alphaEarth = Math.asin(Math.min(0.9999, earth.worldRadius / dEarth));
   return computeCircleVisibleFraction(alphaSun, alphaEarth, sep);
 }
 
-const visOccluded = measureEarthSunriseVisibility(0.16, 16 / 9);
-const visPartial = measureEarthSunriseVisibility(0.38, 16 / 9);
-const visFull = measureEarthSunriseVisibility(0.78, 16 / 9);
-const visPortraitPartial = measureEarthSunriseVisibility(0.38, 393 / 852);
-const visPortraitFull = measureEarthSunriseVisibility(0.78, 393 / 852);
-console.log(`  Stage A (Pre-Dawn Occluded behind Earth, u=0.16): vis = ${visOccluded.toFixed(4)} (expected 0.0000)`);
-console.log(`  Stage B (First-Light Limb Kiss Desktop,  u=0.38): vis = ${visPartial.toFixed(4)} (expected 0.05..0.95)`);
-console.log(`  Stage C (Full Sun Above Limb Desktop,    u=0.78): vis = ${visFull.toFixed(4)} (expected 1.0000)`);
-console.log(`  Stage D (First-Light Limb Kiss Portrait, u=0.38): vis = ${visPortraitPartial.toFixed(4)} (expected 0.05..0.95)`);
-console.log(`  Stage E (Full Sun Above Limb Portrait,   u=0.78): vis = ${visPortraitFull.toFixed(4)} (expected 1.0000)`);
+const visOccluded = measurePoseSunVisibility(evaluateEarthSunrisePose(initialFrame, 0.16, 16 / 9));
+const visPartial = measurePoseSunVisibility(evaluateEarthSunrisePose(initialFrame, 0.38, 16 / 9));
+const visFull = measurePoseSunVisibility(evaluateEarthSunrisePose(initialFrame, 0.78, 16 / 9));
+const visPortraitPartial = measurePoseSunVisibility(evaluateEarthSunrisePose(initialFrame, 0.38, 393 / 852));
+const visPortraitFull = measurePoseSunVisibility(evaluateEarthSunrisePose(initialFrame, 0.78, 393 / 852));
+
+const visAdOcc = measurePoseSunVisibility(evaluateEarthAuroraDawnPose(initialFrame, 0.16, 393 / 852));
+const visAdPart = measurePoseSunVisibility(evaluateEarthAuroraDawnPose(initialFrame, 0.41, 393 / 852));
+const visAdFull = measurePoseSunVisibility(evaluateEarthAuroraDawnPose(initialFrame, 0.78, 393 / 852));
+
+console.log(`  Sunrise Desktop  (u=0.16/0.38/0.78): ${visOccluded.toFixed(4)} -> ${visPartial.toFixed(4)} -> ${visFull.toFixed(4)}`);
+console.log(`  Sunrise Portrait (u=0.38/0.78):      ${visPortraitPartial.toFixed(4)} -> ${visPortraitFull.toFixed(4)}`);
+console.log(`  AuroraDawn Port. (u=0.16/0.41/0.78): ${visAdOcc.toFixed(4)} -> ${visAdPart.toFixed(4)} -> ${visAdFull.toFixed(4)}`);
 
 if (
   visOccluded > 0.001 ||
@@ -61,12 +64,16 @@ if (
   visFull < 0.99 ||
   visPortraitPartial < 0.05 ||
   visPortraitPartial > 0.95 ||
-  visPortraitFull < 0.99
+  visPortraitFull < 0.99 ||
+  visAdOcc > 0.001 ||
+  visAdPart < 0.05 ||
+  visAdPart > 0.95 ||
+  visAdFull < 0.99
 ) {
-  console.error('SUNRISE OCCLUSION VERIFICATION FAILED!');
+  console.error('SUNRISE / AURORA DAWN OCCLUSION VERIFICATION FAILED!');
   process.exit(1);
 }
-console.log('[PASS] Sun occlusion & sunrise emergence curve physically verified (Desktop + iPhone 16 Portrait).\n');
+console.log('[PASS] Sun occlusion & emergence curves physically verified for Sunrise + Aurora Dawn (Desktop + Portrait).\n');
 
 console.log('=== 2. 30-Minute (108,000 Frames @ 60 FPS) Continuous Auto-Roam Soak ===');
 const TOTAL_SECONDS = 1800;

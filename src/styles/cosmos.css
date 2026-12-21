@@ -462,7 +462,7 @@ body,
 
 .featured-scene-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 7px;
 }
 
@@ -483,6 +483,12 @@ body,
   white-space: nowrap;
   cursor: pointer;
   transition: all 0.2s ease;
+}
+
+.featured-scene-btn-hero {
+  border-color: rgba(110, 224, 176, 0.28);
+  background: linear-gradient(135deg, rgba(60, 186, 134, 0.13), rgba(232, 180, 112, 0.12));
+  color: #f4ebd8;
 }
 
 .featured-scene-btn:hover,

@@ -122,6 +122,8 @@ export class SolarSystem {
   private lastOrbitDateMs = 0;
   public lastSunVisibility = 1.0;
   public lastSunRenderRadius = 10.0;
+  private smoothedSunRenderR = 10.0;
+  private sunRenderRInitialized = false;
 
   private readonly _vSun = new THREE.Vector3();
   private readonly _vCam = new THREE.Vector3();
@@ -633,6 +635,7 @@ export class SolarSystem {
     simEpochMs: number,
     scaleMode: ScaleMode,
     focusBody: BodyId | null,
+    astroScaleBlend = scaleMode === 'astronomical' ? 1 : 0,
   ): void {
     if (
       scaleMode !== this.currentScaleMode ||
@@ -641,25 +644,52 @@ export class SolarSystem {
       this.rebuildOrbitLines(new Date(simEpochMs), scaleMode);
     }
 
-    // 1. Floating-Origin body placement + realistic perspective-matched Sun radius in Viewing Scale
-    // Prevents the Sun from appearing like an unnaturally huge yellow balloon behind Earth during sunrise!
-    let sunRenderR = frame.sun.worldRadius;
-    if (scaleMode === 'viewing' && focusBody && focusBody !== 'sun') {
-      const fState = frame[focusBody];
-      const camDx = camera.position.x - (fState.worldPos.x - originWorld.x);
-      const camDy = camera.position.y - (fState.worldPos.y - originWorld.y);
-      const camDz = camera.position.z - (fState.worldPos.z - originWorld.z);
-      const camToFocus = Math.hypot(camDx, camDy, camDz);
-      const distFocusToSun = Math.hypot(
-        fState.worldPos.x - frame.sun.worldPos.x,
-        fState.worldPos.y - frame.sun.worldPos.y,
-        fState.worldPos.z - frame.sun.worldPos.z,
+    // 1. Spatially-continuous, focus-independent & temporally-damped Sun display radius!
+    // Fixes the 36.5s-37s sudden Sun pop permanently: when a sunrise or planetary scene ends and
+    // transitions to another planet or overview, the Sun NEVER jumps on focusBody change — it only
+    // expands smoothly once the camera physically pulls far away from all planets into deep space!
+    let targetSunR = frame.sun.worldRadius;
+    if (astroScaleBlend < 0.999) {
+      let minPlanetNormDist = Infinity;
+      for (const id of BODY_ORDER) {
+        if (id === 'sun') continue;
+        const st = frame[id];
+        const dx = camera.position.x - (st.worldPos.x - originWorld.x);
+        const dy = camera.position.y - (st.worldPos.y - originWorld.y);
+        const dz = camera.position.z - (st.worldPos.z - originWorld.z);
+        const normD = Math.hypot(dx, dy, dz) / Math.max(st.worldRadius, 0.05);
+        if (normD < minPlanetNormDist) minPlanetNormDist = normD;
+      }
+      const camToSunDist = Math.hypot(
+        camera.position.x - (frame.sun.worldPos.x - originWorld.x),
+        camera.position.y - (frame.sun.worldPos.y - originWorld.y),
+        camera.position.z - (frame.sun.worldPos.z - originWorld.z),
       );
-      // Smooth blend: close planetary orbit uses harmonious ~2.9° ISS telephoto Sun angular diameter
-      const closeFactor = 1.0 - THREE.MathUtils.smoothstep(camToFocus / Math.max(fState.worldRadius, 0.1), 4.5, 16.0);
-      const realisticSunR = Math.min(frame.sun.worldRadius, Math.max(1.35, distFocusToSun * 0.026));
-      sunRenderR = THREE.MathUtils.lerp(frame.sun.worldRadius, realisticSunR, closeFactor);
+      // Close to ANY planet/moon (< 7.5 R) -> realistic compact telephoto Sun (~2.8° apparent diameter);
+      // Smoothly blends back to full viewing radius ONLY after pulling far away (7.5 -> 24 R) or approaching Sun itself!
+      const planetCloseFactor = 1.0 - THREE.MathUtils.smoothstep(minPlanetNormDist, 7.5, 24.0);
+      const sunCloseRelease = 1.0 - THREE.MathUtils.smoothstep(camToSunDist, 18.0, 38.0);
+      const orbitalClampWeight =
+        Math.max(0, planetCloseFactor * (1.0 - sunCloseRelease)) * (1.0 - astroScaleBlend);
+      const realisticOrbitalSunR = Math.min(
+        frame.sun.worldRadius,
+        Math.max(1.32, camToSunDist * 0.0255),
+      );
+      targetSunR = THREE.MathUtils.lerp(
+        frame.sun.worldRadius,
+        realisticOrbitalSunR,
+        orbitalClampWeight,
+      );
     }
+
+    if (!this.sunRenderRInitialized) {
+      this.smoothedSunRenderR = targetSunR;
+      this.sunRenderRInitialized = true;
+    } else {
+      const sunDamp = 1.0 - Math.exp(-2.2 * Math.max(0.001, dt));
+      this.smoothedSunRenderR += (targetSunR - this.smoothedSunRenderR) * sunDamp;
+    }
+    const sunRenderR = this.smoothedSunRenderR;
     this.lastSunRenderRadius = sunRenderR;
 
     for (const id of BODY_ORDER) {

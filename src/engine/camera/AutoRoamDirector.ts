@@ -2,6 +2,7 @@ export {
   CinematicDirector as AutoRoamDirector,
   CinematicDirector,
   enforceCollisionSafety,
+  evaluateEarthAuroraDawnPose,
   evaluateEarthAuroraPose,
   evaluateEarthSunrisePose,
   getAspectDistanceMultiplier,

@@ -4,6 +4,7 @@ import type { EphemerisFrame, Vec3D } from '../astronomy/Ephemeris';
 import {
   CinematicDirector,
   enforceCollisionSafety,
+  evaluateEarthAuroraDawnPose,
   evaluateEarthAuroraPose,
   evaluateEarthSunrisePose,
   getAspectDistanceMultiplier,
@@ -201,6 +202,32 @@ export class CameraController {
     this.syncSphericalFromPose();
   }
 
+  public jumpToAuroraDawnVerification(
+    frame: EphemerisFrame,
+    stage: 'occluded' | 'partial' | 'full',
+  ): void {
+    this.roamDirector.stop();
+    this.mode = 'free';
+    this.focusBody = 'earth';
+    const u = stage === 'occluded' ? 0.16 : stage === 'partial' ? 0.41 : 0.78;
+    const pose = evaluateEarthAuroraDawnPose(frame, u, this.viewportAspect);
+    this.camWorld = enforceCollisionSafety(pose.cam, frame);
+    this.lookWorld = { ...pose.target };
+    this.anchorWorld = { ...frame.earth.worldPos };
+    this.customLookOffset = {
+      x: pose.target.x - frame.earth.worldPos.x,
+      y: pose.target.y - frame.earth.worldPos.y,
+      z: pose.target.z - frame.earth.worldPos.z,
+    };
+    this.customFov = pose.fov;
+    this.currentFov = pose.fov;
+    this.targetFov = pose.fov;
+    this.customUp = pose.up ? { ...pose.up } : { x: 0, y: 1, z: 0 };
+    this.currentUp = { ...this.customUp };
+    this.targetUp = { ...this.customUp };
+    this.syncSphericalFromPose();
+  }
+
   public flyToBody(id: BodyId, frame: EphemerisFrame): void {
     this.customLookOffset = null;
     this.customFov = null;
@@ -306,7 +333,56 @@ export class CameraController {
     );
   }
 
-  public exitAutoRoamSeamlessly(frame: EphemerisFrame): void {
+  /**
+   * Synchronously rescales camera orbit radius & anchors during continuous scale-blend morphs
+   * (Viewing <-> Astronomical) so the currently framed planet NEVER pops, shrinks, or teleports!
+   */
+  public rescaleForContinuousScaleMorph(oldFrame: EphemerisFrame, newFrame: EphemerisFrame): void {
+    if (this.mode === 'roam') {
+      this.director.rescaleTransitionOrigin(oldFrame, newFrame);
+    }
+    const bodyId = this.focusBody;
+    if (bodyId) {
+      const oldR = Math.max(oldFrame[bodyId].worldRadius, 1e-9);
+      const newR = Math.max(newFrame[bodyId].worldRadius, 1e-9);
+      const ratio = newR / oldR;
+      this.radius *= ratio;
+      this.targetRadius *= ratio;
+      this.flightEndRadius *= ratio;
+
+      const oldCenter = oldFrame[bodyId].worldPos;
+      const newCenter = newFrame[bodyId].worldPos;
+      const rescalePoint = (p: Vec3D): Vec3D => ({
+        x: newCenter.x + (p.x - oldCenter.x) * ratio,
+        y: newCenter.y + (p.y - oldCenter.y) * ratio,
+        z: newCenter.z + (p.z - oldCenter.z) * ratio,
+      });
+
+      this.anchorWorld = { ...newCenter };
+      this.lookWorld = rescalePoint(this.lookWorld);
+      this.camWorld = rescalePoint(this.camWorld);
+      this.flightStartCam = rescalePoint(this.flightStartCam);
+      this.flightStartLook = rescalePoint(this.flightStartLook);
+      if (this.customLookOffset) {
+        this.customLookOffset = {
+          x: this.customLookOffset.x * ratio,
+          y: this.customLookOffset.y * ratio,
+          z: this.customLookOffset.z * ratio,
+        };
+      }
+    } else {
+      const oldDist = Math.max(1e-6, Math.hypot(oldFrame.earth.worldPos.x, oldFrame.earth.worldPos.y, oldFrame.earth.worldPos.z));
+      const newDist = Math.max(1e-6, Math.hypot(newFrame.earth.worldPos.x, newFrame.earth.worldPos.y, newFrame.earth.worldPos.z));
+      const ratio = newDist / oldDist;
+      this.radius *= ratio;
+      this.targetRadius *= ratio;
+      this.flightEndRadius *= ratio;
+      this.camWorld = { x: this.camWorld.x * ratio, y: this.camWorld.y * ratio, z: this.camWorld.z * ratio };
+      this.lookWorld = { x: this.lookWorld.x * ratio, y: this.lookWorld.y * ratio, z: this.lookWorld.z * ratio };
+    }
+  }
+
+  public exitAutoRoamSeamlessly(frame: EphemerisFrame, pullBackForScaleRestore = false): void {
     if (this.mode !== 'roam') return;
     const roamFocus = this.director.getFocusedBody();
     this.director.stop();
@@ -320,6 +396,17 @@ export class CameraController {
     this.focusBody = roamFocus;
     this.anchorWorld = roamFocus ? { ...frame[roamFocus].worldPos } : { ...frame.sun.worldPos };
     this.syncSphericalFromPose();
+
+    // When returning to user's Astronomical Scale preference from an intimate cinematic closeup,
+    // gracefully pull camera out to a comfortable orbital vantage as the scale morphs smoothly!
+    if (pullBackForScaleRestore && roamFocus) {
+      const bodyR = frame[roamFocus].worldRadius;
+      const aspectK = getAspectDistanceMultiplier(this.viewportAspect, false);
+      const comfortableR = bodyR * 3.6 * aspectK;
+      if (this.targetRadius < comfortableR) {
+        this.targetRadius = comfortableR;
+      }
+    }
   }
 
   public update(

@@ -334,19 +334,28 @@ export function createEarthAtmosphereMaterial(): THREE.ShaderMaterial {
         float accumNight = 0.0;
 
         float cosTheta = dot(rd, L);
-        // Focused Dual Henyey-Greenstein Mie scattering: concentrates molten amber-gold right around the
-        // Sun-limb contact point while keeping the rest of Earth's curved limb crisp, cool sapphire blue!
-        float gBroad = 0.78;
-        float gTight = 0.93;
-        float mieBroad = (1.0 - gBroad * gBroad) / max(0.03, spow(1.0 + gBroad * gBroad - 2.0 * gBroad * cosTheta, 1.5)) * 0.085;
-        float mieTight = (1.0 - gTight * gTight) / max(0.012, spow(1.0 + gTight * gTight - 2.0 * gTight * cosTheta, 1.5)) * 0.052;
-        float miePhase = mieBroad + mieTight;
+        // Exact angular separation (radians) between view ray and Sun direction!
+        // Because Earth's limb subtends ~25° (cos=0.90) from LEO, linear cosTheta would light up
+        // the entire 360° limb uniformly white. Using exact angular distance localizes the fiery
+        // golden-amber sunrise glow right at the Sun-limb contact focal point while preserving
+        // a rich, cool sapphire-blue atmosphere along the rest of Earth's curved horizon!
+        float angFromSun = acos(clamp(cosTheta, -1.0, 1.0));
+        float sunContactFocus = exp(-pow(angFromSun / 0.105, 2.0));
+        float sunAmberArc = exp(-pow(angFromSun / 0.215, 2.0));
+        float limbBlueArc = exp(-pow(angFromSun / 0.56, 2.0));
+
+        // Tightly focused Mie scattering right around the Sun contact point (zero full-ring white wash!)
+        float gTight = 0.945;
+        float gMid = 0.84;
+        float mieTight = (1.0 - gTight * gTight) / max(0.010, spow(1.0 + gTight * gTight - 2.0 * gTight * cosTheta, 1.5)) * 0.044;
+        float mieMid = (1.0 - gMid * gMid) / max(0.025, spow(1.0 + gMid * gMid - 2.0 * gMid * cosTheta, 1.5)) * 0.052;
+        float miePhase = (mieTight + mieMid) * (0.20 + 0.80 * sunAmberArc);
         float rayleighPhase = 0.75 * (1.0 + cosTheta * cosTheta);
 
-        // Horizon grazing factor boosts optical path richness when skimming tangentially along Earth's curved limb
+        // Horizon grazing boost stronger right at the dawn arc, gentle & restrained far from Sun
         vec3 midP = ro + rd * (0.5 * (tStart + tEnd));
         float minAltNorm = clamp((length(midP) - uEarthRadius) / shellThickness, 0.0, 1.0);
-        float horizonBoost = 1.0 + 0.50 * exp(-minAltNorm * 4.5);
+        float horizonBoost = 1.0 + (0.28 + 0.52 * sunContactFocus) * exp(-minAltNorm * 4.8);
 
         for (int i = 0; i < STEPS; i++) {
           float t = tStart + (float(i) + 0.5) * dt;
@@ -354,58 +363,64 @@ export function createEarthAtmosphereMaterial(): THREE.ShaderMaterial {
           float r = length(p);
           float hNorm = clamp((r - uEarthRadius) / shellThickness, 0.0, 1.0);
 
-          // Physically inspired dual exponential density: taller Rayleigh blue deck + razor-thin dense Mie lower dawn layer
-          float densityR = exp(-hNorm * 3.7);
-          float densityM = exp(-hNorm * 9.8);
+          float densityR = exp(-hNorm * 3.8);
+          float densityM = exp(-hNorm * 10.2);
 
           vec3 pDir = p / max(r, 1e-5);
           float sunElev = dot(pDir, L);
 
-          // Atmospheric refraction allows pre-dawn twilight scatter slightly past the geometric horizon
-          float sunVis = smoothstep(-0.26, 0.28, sunElev);
-          float preDawnBand = exp(-pow((sunElev + 0.045) / 0.18, 2.0));
-          float dawnCore = exp(-pow((sunElev + 0.005) / 0.11, 2.0));
+          float sunVis = smoothstep(-0.24, 0.28, sunElev);
+          float preDawnBand = exp(-pow((sunElev + 0.035) / 0.16, 2.0));
+          float dawnCore = exp(-pow((sunElev + 0.005) / 0.10, 2.0));
 
-          // Vivid cool sapphire-cerulean Rayleigh palette (contrasts dramatically against warm sunrise gold!)
-          vec3 outerIndigo = vec3(0.04, 0.20, 0.88);
-          vec3 midCerulean = vec3(0.14, 0.56, 1.00);
-          vec3 lowerCyan = vec3(0.46, 0.82, 1.00);
-          vec3 rayCol = mix(lowerCyan, midCerulean, smoothstep(0.05, 0.38, hNorm));
-          rayCol = mix(rayCol, outerIndigo, smoothstep(0.34, 0.90, hNorm));
+          // Rich, saturated cool sapphire-cobalt Rayleigh palette (never washed out to white!)
+          vec3 outerIndigo = vec3(0.03, 0.14, 0.78);
+          vec3 midCerulean = vec3(0.10, 0.46, 0.98);
+          vec3 lowerCyan = vec3(0.32, 0.72, 1.00);
+          vec3 rayCol = mix(lowerCyan, midCerulean, smoothstep(0.04, 0.36, hNorm));
+          rayCol = mix(rayCol, outerIndigo, smoothstep(0.32, 0.88, hNorm));
 
-          // Lower-horizon sunset extinction: deep burnt orange-crimson -> glowing golden amber ONLY near solar azimuth
-          vec3 lowRedOrange = vec3(0.98, 0.34, 0.09);
-          vec3 lowGold = vec3(1.00, 0.72, 0.30);
-          vec3 sunsetCol = mix(lowGold, lowRedOrange, smoothstep(0.06, 0.48, hNorm));
-          // Tight angular focus around Sun contact point preserves cool sapphire wings along Earth's upper/lower curve!
-          float warmFocus = spow(clamp((cosTheta - 0.52) / 0.48, 0.0, 1.0), 1.65);
-          vec3 localRay = mix(rayCol, sunsetCol, preDawnBand * (0.14 + 0.82 * warmFocus) * (1.0 - hNorm * 0.58));
+          // Localized fiery amber-orange sunrise band strictly centered at the Sun-atmosphere contact point
+          vec3 lowRedOrange = vec3(0.98, 0.32, 0.07);
+          vec3 lowGold = vec3(1.00, 0.68, 0.22);
+          vec3 sunsetCol = mix(lowGold, lowRedOrange, smoothstep(0.08, 0.52, hNorm));
 
-          accumRayleigh += localRay * densityR * (sunVis * 0.95 + preDawnBand * 0.58) * dt;
+          // Blend warm amber ONLY within the localized sunrise contact arc; keep rest of limb cool sapphire!
+          float localWarm = preDawnBand * sunAmberArc * (1.0 - hNorm * 0.56);
+          vec3 localRay = mix(rayCol, sunsetCol, clamp(localWarm * 1.15, 0.0, 0.94));
 
-          // Concentrated warm molten amber-gold Mie forward scattering hugging the exact sunrise contact edge
-          vec3 mieTint = mix(vec3(1.00, 0.82, 0.48), vec3(1.00, 0.46, 0.14), preDawnBand * 0.72);
-          accumMie += mieTint * densityM * (sunVis * 0.48 + preDawnBand * 0.88 + dawnCore * 0.78) * dt;
+          // Taper backlit limb luminance away from the Sun so Earth's silhouette doesn't glow as a uniform white ring!
+          float backlitAtten = mix(1.0, 0.36 + 0.64 * limbBlueArc, smoothstep(0.55, 0.88, cosTheta));
+          accumRayleigh += localRay * densityR * (sunVis * 0.86 + preDawnBand * (0.24 + 0.58 * sunAmberArc)) * backlitAtten * dt;
+
+          // Concentrated molten amber-gold Mie forward scatter peaking right where Sun kisses Earth's edge
+          vec3 mieTint = mix(vec3(1.00, 0.76, 0.38), vec3(1.00, 0.42, 0.10), preDawnBand * 0.76);
+          accumMie += mieTint * densityM * (sunVis * 0.32 + preDawnBand * (0.45 + 0.95 * sunContactFocus) + dawnCore * sunContactFocus * 1.15) * dt;
 
           accumNight += densityR * (1.0 - sunVis) * dt;
         }
 
-        float normScale = (1.0 / max(uEarthRadius * 0.50, 1e-5)) * horizonBoost;
+        float normScale = (1.0 / max(uEarthRadius * 0.52, 1e-5)) * horizonBoost;
         vec3 col =
-          accumRayleigh * rayleighPhase * normScale * 1.14 +
-          accumMie * miePhase * normScale * 1.52 +
-          vec3(0.030, 0.105, 0.28) * accumNight * normScale * 0.18;
+          accumRayleigh * rayleighPhase * normScale * 0.92 +
+          accumMie * miePhase * normScale * 1.48 +
+          vec3(0.025, 0.090, 0.28) * accumNight * normScale * 0.16;
 
         if (hitsSurface) {
           col *= 0.44;
         }
 
         vec3 N = normalize(vWorldNormal);
-        float outerFeather = smoothstep(0.0, 0.24, clamp(dot(-N, -rd), 0.0, 1.0));
+        float outerFeather = smoothstep(0.0, 0.26, clamp(dot(-N, -rd), 0.0, 1.0));
         col *= outerFeather;
 
-        // Smooth filmic shoulder preserves vibrant cobalt-to-gold dawn colors without harsh white clipping
-        col = col / (vec3(1.0) + col * 0.38);
+        // Chroma-preserving filmic rolloff: keeps deep sapphire blue rich while only the localized
+        // Sun-contact peak reaches incandescent molten gold-white!
+        float maxC = max(col.r, max(col.g, col.b));
+        if (maxC > 0.001) {
+          float mapped = maxC / (1.0 + maxC * (0.58 - 0.24 * sunContactFocus));
+          col *= mapped / maxC;
+        }
 
         float alpha = clamp(max(col.r, max(col.g, col.b)), 0.0, 1.0);
         if (alpha < 0.002) discard;

@@ -384,6 +384,128 @@ export function evaluateEarthAuroraPose(
 }
 
 // =========================================================================
+// 2B. CINEMATIC AURORA DAWN (極光晨曦 — 低角度極光光幕 + 深藍大氣 + 金橙日出)
+// =========================================================================
+/**
+ * J-Cosmos V1.4 Flagship "Aurora Dawn" (極光晨曦) Cinematography (u in [0..1]):
+ *
+ * - Unites Earth's 3D vertical Polar Aurora curtains AND the Orbital Limb Sunrise in ONE
+ *   genuine astronomical composition — zero faked Sun positions, 100% authentic occlusion!
+ * - Camera glides at a low tangential polar-limb orbit along Earth's curved dark horizon:
+ *   * Earth's curved limb serves as a diagonal photographic leading line across the lower frame.
+ *   * Emerald-jade & violet 3D aurora curtains rise vertically along the left-to-center curved rim.
+ *   * Deep sapphire Rayleigh atmosphere sweeps into a localized molten amber-gold sunrise arc
+ *     as the Sun emerges gracefully over the polar limb with natural optical Lens Flare!
+ * - Tailored independently for Mobile Portrait (9:19.5) and Desktop Landscape (16:9).
+ */
+export function evaluateEarthAuroraDawnPose(
+  frame: EphemerisFrame,
+  u: number,
+  aspect: number,
+): CinematicPose {
+  const earth = frame.earth;
+  const r = earth.worldRadius;
+  const pos = earth.worldPos;
+  const sunDir = norm(earth.trueSunDir);
+  const isPortrait = aspect < 0.85;
+  const isWide = aspect > 1.78;
+
+  // Select the dark/winter geomagnetic pole so vivid night-side aurora curtains wrap the polar limb!
+  const northSunDot = dot(earth.northPole, sunDir);
+  const hemi = northSunDot <= 0.08 ? 1 : -1;
+  const localMagPole = norm({ x: 0.082 * hemi, y: 0.982 * hemi, z: 0.168 * hemi });
+  const magPole = norm(rotateByQuat(localMagPole, earth.orientation));
+
+  // Orthonormal Sun-Polar frame: polarUp points toward the auroral polar limb perpendicular to sunDir
+  let polarUp = sub(magPole, scale(sunDir, dot(magPole, sunDir)));
+  if (len(polarUp) < 0.08) {
+    polarUp = cross(sunDir, { x: 0, y: 0, z: 1 });
+  }
+  polarUp = norm(polarUp);
+  const polarSide = norm(cross(sunDir, polarUp));
+
+  // Telephoto orbital framing: showcases towering aurora curtains alongside the rising golden Sun!
+  const fov = isPortrait ? 47 : isWide ? 37 : 39;
+
+  // Gentle low-orbit approach + meditative breathing distance
+  const pushIn = smootherstep01((u - 0.05) / 0.42);
+  const breatheOut = smootherstep01((u - 0.60) / 0.36);
+  const baseDist = isPortrait
+    ? 2.38 - 0.28 * pushIn + 0.12 * breatheOut
+    : 2.12 - 0.26 * pushIn + 0.14 * breatheOut;
+
+  const phiLimb = Math.asin(Math.min(0.92, 1.0 / baseDist));
+  const distEarthSun = Math.max(10, len(sub(frame.sun.worldPos, pos)));
+  const sunParallax = Math.atan((baseDist * r * Math.sin(phiLimb)) / distEarthSun);
+
+  // Slow, lyrical 4-beat dawn arc over the auroral polar limb:
+  //   0.00 -> 0.26: Sun occluded behind auroral polar limb (-0.095 -> -0.022 rad) — emerald aurora + sapphire twilight!
+  //   0.26 -> 0.52: First Light limb kiss (-0.022 -> +0.014 rad) — emerald aurora + golden dawn flare unite!
+  //   0.52 -> 0.78: Sun rises cleanly off the polar rim (+0.014 -> +0.048 rad) — full warm/cool cold-vs-warm peak!
+  //   0.78 -> 1.00: Tranquil meditative drift (+0.048 -> +0.058 rad) — lingering at peak composition!
+  let limbOffset: number;
+  if (u < 0.26) {
+    limbOffset = lerp(-0.095, -0.022, smootherstep01(u / 0.26));
+  } else if (u < 0.52) {
+    const p = (u - 0.26) / 0.26;
+    limbOffset = lerp(-0.022, 0.014, 0.35 * p + 0.65 * smootherstep01(p));
+  } else if (u < 0.78) {
+    limbOffset = lerp(0.014, 0.048, smootherstep01((u - 0.52) / 0.26));
+  } else {
+    limbOffset = lerp(0.048, 0.058, smootherstep01((u - 0.78) / 0.22));
+  }
+
+  // Slowly glide obliquely along the auroral oval limb so the 3D curtains billow across the foreground curve
+  // while the Sun emerges slightly to the right of the tallest aurora crest!
+  const ovalTilt = lerp(0.18, 0.42, smootherstep01(u));
+  const lateralDir = norm(add(scale(polarUp, Math.cos(ovalTilt)), scale(polarSide, Math.sin(ovalTilt))));
+  const gamma = Math.max(0.06, phiLimb + sunParallax + limbOffset);
+  const camDir = add(scale(sunDir, -Math.cos(gamma)), scale(lateralDir, Math.sin(gamma)));
+  const cam = add(pos, scale(camDir, baseDist * r));
+
+  // Exact 3D tangent limb point P_limb where the Sun emerges over the auroral polar edge
+  const toEarth = sub(pos, cam);
+  const dCam = len(toEarth);
+  const dirToEarth = scale(toEarth, 1 / Math.max(1e-6, dCam));
+  const dirToSun = norm(sub(frame.sun.worldPos, cam));
+  const limbOutward = norm(sub(dirToSun, scale(dirToEarth, dot(dirToSun, dirToEarth))));
+
+  const rRatio = Math.min(0.95, r / Math.max(1e-6, dCam));
+  const tangentSin = Math.sqrt(Math.max(0.01, 1 - rRatio * rRatio));
+  const limbPoint = add(
+    pos,
+    add(scale(dirToEarth, -r * rRatio), scale(limbOutward, r * tangentSin)),
+  );
+
+  // Anchor between the emerald auroral limb (slightly left along polarSide) and the emerging golden Sun!
+  const emergenceBlend = smootherstep01((u - 0.24) / 0.56);
+  const distCamToLimb = len(sub(limbPoint, cam));
+  const sunAtLimbDist = add(cam, scale(dirToSun, distCamToLimb));
+  const auroraLimbAnchor = add(
+    limbPoint,
+    add(scale(polarSide, -r * (isPortrait ? 0.16 : 0.24)), scale(limbOutward, r * 0.045)),
+  );
+  const focusBlend = lerpVec(auroraLimbAnchor, sunAtLimbDist, 0.28 + emergenceBlend * 0.26);
+
+  // Horizon up-axis: tilts Earth's curved auroral limb into a sweeping lower-left-to-center diagonal leading line!
+  const horizonUp = norm(add(scale(polarUp, 0.86), scale(polarSide, -0.51)));
+
+  // Screen-space balance:
+  // - Portrait: Earth's curved auroral limb sweeps across lower half, emerald curtains left-center,
+  //   golden rising Sun cleanly inside center-right (NEVER cropped!), generous dark sky above for clock!
+  // - Desktop: Wide sweeping diagonal curve with emerald aurora left-third and golden sunrise right-third!
+  const shiftRightFrac = isPortrait
+    ? lerp(-0.04, 0.02, emergenceBlend)
+    : lerp(-0.02, 0.03, emergenceBlend);
+  const shiftUpFrac = isPortrait
+    ? lerp(0.11, 0.09, emergenceBlend)
+    : lerp(0.05, 0.04, emergenceBlend);
+
+  const target = aimWithScreenOffset(cam, focusBlend, horizonUp, fov, aspect, shiftRightFrac, shiftUpFrac);
+  return { cam, target, fov, up: horizonUp };
+}
+
+// =========================================================================
 // 3. COMPLETE CINEMATIC SHOT REPERTOIRE (11 AUTHORED FILM SCENES)
 // =========================================================================
 const CINEMATIC_SHOTS: CinematicShotSpec[] = [
@@ -401,6 +523,21 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
     portraitFov: 47,
     evaluate(frame, t, _scale, aspect) {
       return evaluateEarthSunrisePose(frame, t, aspect);
+    },
+  },
+  {
+    id: 'earth-aurora-dawn',
+    titleZh: '極光晨曦',
+    subtitleZh: '極地低軌斜視 · 翠綠極光、深藍大氣與金橙日出',
+    focusBody: 'earth',
+    isEarthHero: true,
+    isIntimateCloseup: true,
+    durationSec: 46,
+    transitionSec: 5.8,
+    desktopFov: 39,
+    portraitFov: 47,
+    evaluate(frame, t, _scale, aspect) {
+      return evaluateEarthAuroraDawnPose(frame, t, aspect);
     },
   },
   {
@@ -828,15 +965,18 @@ export class CinematicDirector {
       this.currentShotIndex = idx >= 0 ? idx : 0;
     } else {
       const sunriseIdx = CINEMATIC_SHOTS.findIndex((s) => s.id === 'earth-orbital-sunrise');
+      const auroraDawnIdx = CINEMATIC_SHOTS.findIndex((s) => s.id === 'earth-aurora-dawn');
       const auroraIdx = CINEMATIC_SHOTS.findIndex((s) => s.id === 'earth-polar-aurora');
       if (this.totalShotCounter === 0 && sunriseIdx >= 0) {
         this.currentShotIndex = sunriseIdx;
-      } else if (!this.recentHistory.includes(sunriseIdx) && Math.random() < 0.55) {
+      } else if (!this.recentHistory.includes(auroraDawnIdx) && auroraDawnIdx >= 0 && Math.random() < 0.5) {
+        this.currentShotIndex = auroraDawnIdx;
+      } else if (!this.recentHistory.includes(sunriseIdx) && sunriseIdx >= 0 && Math.random() < 0.5) {
         this.currentShotIndex = sunriseIdx;
-      } else if (!this.recentHistory.includes(auroraIdx)) {
+      } else if (!this.recentHistory.includes(auroraIdx) && auroraIdx >= 0) {
         this.currentShotIndex = auroraIdx;
       } else if (currentFocusBody === 'earth') {
-        this.currentShotIndex = sunriseIdx >= 0 ? sunriseIdx : 0;
+        this.currentShotIndex = auroraDawnIdx >= 0 ? auroraDawnIdx : 0;
       } else {
         this.currentShotIndex = this.pickNextShotIndex();
       }
@@ -851,6 +991,30 @@ export class CinematicDirector {
 
   public stop(): void {
     this.active = false;
+  }
+
+  /**
+   * Rescales transition origin points cleanly when the engine continuously morphs between
+   * Astronomical Scale and Cinematic Viewing Scale so entering roam NEVER swings wildly!
+   */
+  public rescaleTransitionOrigin(oldFrame: EphemerisFrame, newFrame: EphemerisFrame): void {
+    if (!this.active) return;
+    const fb = this.getFocusedBody() ?? 'earth';
+    const oldR = Math.max(oldFrame[fb].worldRadius, 1e-9);
+    const newR = Math.max(newFrame[fb].worldRadius, 1e-9);
+    const ratio = newR / oldR;
+    const oldC = oldFrame[fb].worldPos;
+    const newC = newFrame[fb].worldPos;
+    this.fromCam = {
+      x: newC.x + (this.fromCam.x - oldC.x) * ratio,
+      y: newC.y + (this.fromCam.y - oldC.y) * ratio,
+      z: newC.z + (this.fromCam.z - oldC.z) * ratio,
+    };
+    this.fromTarget = {
+      x: newC.x + (this.fromTarget.x - oldC.x) * ratio,
+      y: newC.y + (this.fromTarget.y - oldC.y) * ratio,
+      z: newC.z + (this.fromTarget.z - oldC.z) * ratio,
+    };
   }
 
   public update(
@@ -871,7 +1035,9 @@ export class CinematicDirector {
 
     const t = Math.min(1, this.shotElapsed / shot.durationSec);
     const easedT =
-      shot.id === 'earth-orbital-sunrise' ? t : 0.14 * t + 0.86 * smootherstep01(t);
+      shot.id === 'earth-orbital-sunrise' || shot.id === 'earth-aurora-dawn'
+        ? t
+        : 0.14 * t + 0.86 * smootherstep01(t);
     const desired = shot.evaluate(frame, easedT, scaleMode, aspect, this.shotSeed);
     const desiredUp = desired.up ? norm(desired.up) : { x: 0, y: 1, z: 0 };
 

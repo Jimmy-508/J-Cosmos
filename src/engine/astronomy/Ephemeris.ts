@@ -402,6 +402,84 @@ export function computeEphemerisFrame(date: Date, scaleMode: ScaleMode): Ephemer
   return frame;
 }
 
+function logLerp(a: number, b: number, t: number): number {
+  const safeA = Math.max(1e-6, a);
+  const safeB = Math.max(1e-6, b);
+  return Math.exp(Math.log(safeA) * (1 - t) + Math.log(safeB) * t);
+}
+
+/**
+ * Computes a smoothly scale-blended EphemerisFrame for continuous, pop-free transitions between
+ * Viewing Scale (blend = 0) and Astronomical Scale (blend = 1).
+ * True astronomical coordinates (`astroPosAU`, `trueSunDir`, `orientation`, `northPole`) are
+ * ALWAYS 100% invariant and exact regardless of `astroBlend01`!
+ */
+export function computeBlendedEphemerisFrame(
+  date: Date,
+  astroBlend01: number,
+): EphemerisFrame {
+  const t = Math.max(0, Math.min(1, astroBlend01));
+  if (t <= 0.0005) return computeEphemerisFrame(date, 'viewing');
+  if (t >= 0.9995) return computeEphemerisFrame(date, 'astronomical');
+
+  const viewF = computeEphemerisFrame(date, 'viewing');
+  const astroF = computeEphemerisFrame(date, 'astronomical');
+  const out = {} as EphemerisFrame;
+
+  // 1. Sun at origin with log-interpolated radius
+  out.sun = {
+    ...viewF.sun,
+    worldRadius: logLerp(viewF.sun.worldRadius, astroF.sun.worldRadius, t),
+  };
+
+  // 2. Planets: preserve exact heliocentric unit direction while log-interpolating heliocentric distance & radius
+  for (const id of PLANET_IDS) {
+    const v = viewF[id];
+    const a = astroF[id];
+    const vDist = Math.hypot(v.worldPos.x, v.worldPos.y, v.worldPos.z);
+    const aDist = Math.hypot(a.worldPos.x, a.worldPos.y, a.worldPos.z);
+    const dir = normalizeVec(v.worldPos);
+    const dist = logLerp(vDist, aDist, t);
+    out[id] = {
+      ...v,
+      worldPos: { x: dir.x * dist, y: dir.y * dist, z: dir.z * dist },
+      worldRadius: logLerp(v.worldRadius, a.worldRadius, t),
+    };
+  }
+
+  // 3. Moons: preserve exact parent-relative direction while log-interpolating parent-relative distance & radius
+  const blendMoon = (id: BodyId, parentId: BodyId) => {
+    const v = viewF[id];
+    const a = astroF[id];
+    const vp = viewF[parentId];
+    const ap = astroF[parentId];
+    const pOut = out[parentId];
+
+    const vRel = { x: v.worldPos.x - vp.worldPos.x, y: v.worldPos.y - vp.worldPos.y, z: v.worldPos.z - vp.worldPos.z };
+    const aRel = { x: a.worldPos.x - ap.worldPos.x, y: a.worldPos.y - ap.worldPos.y, z: a.worldPos.z - ap.worldPos.z };
+    const vDist = Math.hypot(vRel.x, vRel.y, vRel.z);
+    const aDist = Math.hypot(aRel.x, aRel.y, aRel.z);
+    const dir = normalizeVec(vRel);
+    const dist = logLerp(vDist, aDist, t);
+    out[id] = {
+      ...v,
+      worldPos: {
+        x: pOut.worldPos.x + dir.x * dist,
+        y: pOut.worldPos.y + dir.y * dist,
+        z: pOut.worldPos.z + dir.z * dist,
+      },
+      worldRadius: logLerp(v.worldRadius, a.worldRadius, t),
+    };
+  };
+
+  blendMoon('moon', 'earth');
+  for (const mId of GALILEAN_MOON_IDS) {
+    blendMoon(mId, 'jupiter');
+  }
+
+  return out;
+}
+
 /**
  * Samples true orbital path points for a planet or moon around its parent in active ScaleMode.
  * Returned coordinates are relative to the parent body (Sun for planets, Earth for Moon, Jupiter for Galilean moons).

@@ -75,7 +75,7 @@ export interface TimeSnapshot {
   isRealTime: boolean;
 }
 
-export type FeaturedSceneId = 'earth-sunrise' | 'earth-aurora';
+export type FeaturedSceneId = 'earth-sunrise' | 'earth-aurora-dawn' | 'earth-aurora';
 
 export interface OfflineStatusState {
   phase: 'checking' | 'downloading' | 'ready' | 'offline' | 'unsupported';

@@ -17,6 +17,7 @@ import type {
 } from '../types/cosmos';
 import { TextureManager } from './assets/TextureManager';
 import {
+  computeBlendedEphemerisFrame,
   computeBodyTelemetry,
   computeEphemerisFrame,
   type EphemerisFrame,
@@ -24,6 +25,7 @@ import {
 import { AmbientAudio } from './audio/AmbientAudio';
 import { CameraController } from './camera/CameraController';
 import { IdleDetector } from './input/IdleDetector';
+import { SolarLensFlare } from './scene/SolarLensFlare';
 import { SolarSystem } from './scene/SolarSystem';
 import { TimeEngine } from './time/TimeEngine';
 
@@ -51,6 +53,7 @@ export class CosmosEngine {
   private readonly bloomPass: UnrealBloomPass;
   private readonly textures: TextureManager;
   private readonly solarSystem: SolarSystem;
+  private readonly lensFlare: SolarLensFlare;
   private readonly cameraController: CameraController;
   private readonly idleDetector: IdleDetector;
   private readonly audio = new AmbientAudio();
@@ -72,8 +75,11 @@ export class CosmosEngine {
   private lastUiSyncMs = 0;
   private lastReportedFocus: BodyId | null = 'earth';
   private smoothedClockLum = 0;
-  private smoothedSunVis = 0;
+  private fastSunVis = 0;
+  private irisAdaptedVis = 0;
   private baseBloomStrength = 0.34;
+  /** Independent continuous visual scale morph: 0 = Viewing Scale, 1 = Astronomical Scale */
+  private astroScaleBlend = 0;
   private latestFrame: EphemerisFrame;
 
   private readonly raycaster = new THREE.Raycaster();
@@ -128,15 +134,17 @@ export class CosmosEngine {
 
     this.textures = new TextureManager(this.renderer);
     this.solarSystem = new SolarSystem(this.textures);
+    this.lensFlare = new SolarLensFlare();
     this.scene.add(this.solarSystem.root);
     this.solarSystem.setOrbitsVisible(this.settings.showOrbits);
     this.solarSystem.setMeteorsVisible(this.settings.showMeteors);
     this.solarSystem.setSelectedBodyHighlight('earth');
 
     const initialSnap = this.timeEngine.getSnapshot();
-    this.latestFrame = computeEphemerisFrame(
+    this.astroScaleBlend = this.settings.scaleMode === 'astronomical' ? 1 : 0;
+    this.latestFrame = computeBlendedEphemerisFrame(
       new Date(initialSnap.simEpochMs),
-      this.settings.scaleMode,
+      this.astroScaleBlend,
     );
 
     this.cameraController = new CameraController(this.renderer.domElement, {
@@ -146,13 +154,27 @@ export class CosmosEngine {
     this.cameraController.setViewportAspect(aspect);
     this.cameraController.initializeAtEarth(this.latestFrame);
 
-    // Optional QA scene query parameter for verifying exact sunrise occlusion & aurora angles
+    // Optional QA scene query parameter for verifying exact sunrise, aurora & aurora-dawn scenes
     const sceneParam = new URLSearchParams(window.location.search).get('scene');
     if (sceneParam === 'sunrise-occluded' || sceneParam === 'sunrise-partial' || sceneParam === 'sunrise-full') {
       const stage = sceneParam.replace('sunrise-', '') as 'occluded' | 'partial' | 'full';
+      this.astroScaleBlend = 0;
+      this.latestFrame = computeEphemerisFrame(new Date(initialSnap.simEpochMs), 'viewing');
       this.solarSystem.setOrbitsVisible(false);
       this.cameraController.jumpToSunriseVerification(this.latestFrame, stage);
+    } else if (
+      sceneParam === 'aurora-dawn-occluded' ||
+      sceneParam === 'aurora-dawn-partial' ||
+      sceneParam === 'aurora-dawn-full'
+    ) {
+      const stage = sceneParam.replace('aurora-dawn-', '') as 'occluded' | 'partial' | 'full';
+      this.astroScaleBlend = 0;
+      this.latestFrame = computeEphemerisFrame(new Date(initialSnap.simEpochMs), 'viewing');
+      this.solarSystem.setOrbitsVisible(false);
+      this.cameraController.jumpToAuroraDawnVerification(this.latestFrame, stage);
     } else if (sceneParam === 'aurora') {
+      this.astroScaleBlend = 0;
+      this.latestFrame = computeEphemerisFrame(new Date(initialSnap.simEpochMs), 'viewing');
       this.solarSystem.setOrbitsVisible(false);
       this.cameraController.jumpToAuroraVerification(this.latestFrame);
       this.callbacks.onIdleStateChange(true);
@@ -160,15 +182,23 @@ export class CosmosEngine {
       sceneParam === 'saturn-backlit' ||
       sceneParam === 'sunrise-roam' ||
       sceneParam === 'sunrise-cinema' ||
-      sceneParam === 'aurora-cinema'
+      sceneParam === 'aurora-cinema' ||
+      sceneParam === 'aurora-dawn-cinema'
     ) {
       const shotId =
         sceneParam === 'saturn-backlit'
           ? 'saturn-backlit-rings'
           : sceneParam === 'aurora-cinema'
             ? 'earth-polar-aurora'
-            : 'earth-orbital-sunrise';
-      const instant = sceneParam === 'sunrise-cinema' || sceneParam === 'aurora-cinema';
+            : sceneParam === 'aurora-dawn-cinema'
+              ? 'earth-aurora-dawn'
+              : 'earth-orbital-sunrise';
+      const instant =
+        sceneParam === 'sunrise-cinema' ||
+        sceneParam === 'aurora-cinema' ||
+        sceneParam === 'aurora-dawn-cinema';
+      this.astroScaleBlend = 0;
+      this.latestFrame = computeEphemerisFrame(new Date(initialSnap.simEpochMs), 'viewing');
       this.cameraController.enterAutoRoam(shotId, instant);
       this.solarSystem.setOrbitsVisible(false);
       this.callbacks.onIdleStateChange(true);
@@ -182,7 +212,8 @@ export class CosmosEngine {
           this.callbacks.onIdleStateChange(true);
         },
         onActive: () => {
-          this.cameraController.exitAutoRoamSeamlessly(this.latestFrame);
+          const willMorphToAstro = this.settings.scaleMode === 'astronomical' && this.astroScaleBlend < 0.99;
+          this.cameraController.exitAutoRoamSeamlessly(this.latestFrame, willMorphToAstro);
           this.solarSystem.setOrbitsVisible(this.settings.showOrbits);
           this.callbacks.onIdleStateChange(false);
         },
@@ -210,6 +241,9 @@ export class CosmosEngine {
         roamScene: this.cameraController.roamDirector.getActiveSceneInfo(),
         roamProgress: this.cameraController.roamDirector.getShotProgress(),
         sunVisibility: this.solarSystem.lastSunVisibility,
+        sunRenderRadius: this.solarSystem.lastSunRenderRadius,
+        astroScaleBlend: this.astroScaleBlend,
+        lensFlareVisible: this.lensFlare.isVisible(),
         orbitsVisible: this.solarSystem.isOrbitsVisible(),
         cameraFov: this.camera.fov,
         memoryGeometries: this.renderer.info.memory.geometries,
@@ -220,7 +254,8 @@ export class CosmosEngine {
         sunPos.project(this.camera);
         return { x: sunPos.x, y: sunPos.y, z: sunPos.z };
       },
-      playFeaturedScene: (scene: 'earth-sunrise' | 'earth-aurora') => this.playFeaturedScene(scene),
+      playFeaturedScene: (scene: 'earth-sunrise' | 'earth-aurora-dawn' | 'earth-aurora') =>
+        this.playFeaturedScene(scene),
       flyTo: (id: BodyId) => this.flyToBody(id),
       flyToOverview: () => this.flyToOverview(),
       triggerIdleRoam: (shotId?: string) => {
@@ -252,10 +287,8 @@ export class CosmosEngine {
     this.settings = structuredClone(next);
 
     if (prev.scaleMode !== next.scaleMode) {
-      const oldFrame = this.latestFrame;
-      const newFrame = computeEphemerisFrame(this.timeEngine.getSimDate(), next.scaleMode);
-      this.latestFrame = newFrame;
-      this.cameraController.onScaleModeChanged(oldFrame, newFrame, next.scaleMode);
+      // Smooth scale morphing handles worldPos & radius transition gracefully with zero pop!
+      // Orbit lines rebuild cleanly once the morph settles on the target scale.
       this.solarSystem.rebuildOrbitLines(this.timeEngine.getSimDate(), next.scaleMode);
     }
 
@@ -304,8 +337,13 @@ export class CosmosEngine {
     this.callbacks.onFocusChange(null);
   }
 
-  public playFeaturedScene(scene: 'earth-sunrise' | 'earth-aurora'): void {
-    const shotId = scene === 'earth-sunrise' ? 'earth-orbital-sunrise' : 'earth-polar-aurora';
+  public playFeaturedScene(scene: 'earth-sunrise' | 'earth-aurora-dawn' | 'earth-aurora'): void {
+    const shotId =
+      scene === 'earth-sunrise'
+        ? 'earth-orbital-sunrise'
+        : scene === 'earth-aurora-dawn'
+          ? 'earth-aurora-dawn'
+          : 'earth-polar-aurora';
     this.idleDetector.enterIdleSilently();
     this.cameraController.enterAutoRoam(shotId, false);
     this.solarSystem.setOrbitsVisible(false);
@@ -447,9 +485,34 @@ export class CosmosEngine {
 
       const timeSnap = this.timeEngine.tick();
       const simDate = new Date(timeSnap.simEpochMs);
-      this.latestFrame = computeEphemerisFrame(simDate, this.settings.scaleMode);
 
-      this.cameraController.update(dt, this.latestFrame, this.camera, this.settings.scaleMode);
+      // Independent display scale management:
+      // - Cinematic / Auto-Roam scenes always render in authored viewing proportions (blend = 0)
+      // - Free Exploration honors the user's preserved settings.scaleMode ('viewing'=0, 'astronomical'=1)
+      // - Transitions morph smoothly over ~2.4s in log-space with synchronized camera rescaling -> ZERO pop!
+      const isCinematicMode = this.cameraController.getMode() === 'roam';
+      const targetAstroBlend = isCinematicMode
+        ? 0
+        : this.settings.scaleMode === 'astronomical'
+          ? 1
+          : 0;
+      const prevFrame = this.latestFrame;
+      const scaleDiff = targetAstroBlend - this.astroScaleBlend;
+      const isScaleMorphing = Math.abs(scaleDiff) > 0.0005;
+      if (isScaleMorphing) {
+        const step = Math.min(Math.abs(scaleDiff), dt / 2.4);
+        this.astroScaleBlend += Math.sign(scaleDiff) * step;
+      } else {
+        this.astroScaleBlend = targetAstroBlend;
+      }
+
+      const activeScaleMode = this.astroScaleBlend >= 0.5 ? 'astronomical' : 'viewing';
+      this.latestFrame = computeBlendedEphemerisFrame(simDate, this.astroScaleBlend);
+      if (isScaleMorphing) {
+        this.cameraController.rescaleForContinuousScaleMorph(prevFrame, this.latestFrame);
+      }
+
+      this.cameraController.update(dt, this.latestFrame, this.camera, activeScaleMode);
       const originWorld = this.cameraController.getFloatingOrigin();
       const focus = this.cameraController.getFocusBody();
 
@@ -461,19 +524,28 @@ export class CosmosEngine {
         dt,
         elapsedSec,
         timeSnap.simEpochMs,
-        this.settings.scaleMode,
+        activeScaleMode,
         focus,
+        this.astroScaleBlend,
       );
 
-      // Dynamic cinema iris (exposure & bloom adapt smoothly to Sun emergence during orbital sunrise!)
+      // Smooth Cinema Auto-Iris Exposure Adaptation:
+      // First beam of sunlight creates a brief, organic optical exposure kiss as the camera iris
+      // smoothly adapts over ~1.4s — zero harsh blowout and zero sudden jump!
       const rawSunVis = this.solarSystem.lastSunVisibility;
-      this.smoothedSunVis += (rawSunVis - this.smoothedSunVis) * Math.min(1, dt * 2.4);
-      const diamondPulse = Math.sin(Math.min(1, this.smoothedSunVis * 2.0) * Math.PI);
-      // Night limb gets rich exposure (1.12); emerging Sun gently stops down cinema iris (0.96)
-      this.renderer.toneMappingExposure = 1.12 - this.smoothedSunVis * 0.16;
+      this.fastSunVis += (rawSunVis - this.fastSunVis) * Math.min(1, dt * 6.0);
+      this.irisAdaptedVis += (rawSunVis - this.irisAdaptedVis) * Math.min(1, dt * 0.95);
+      const irisFirstLightKiss = Math.max(0, this.fastSunVis - this.irisAdaptedVis);
+      const diamondPulse = Math.sin(Math.min(1, this.fastSunVis * 2.0) * Math.PI);
+
+      // Night limb gets rich exposure (1.12); First Light gives subtle iris breath (+0.16);
+      // adapted full Sun gracefully settles down to 0.95!
+      this.renderer.toneMappingExposure =
+        1.12 - this.irisAdaptedVis * 0.17 + irisFirstLightKiss * 0.16;
       if (this.useComposer) {
         this.bloomPass.strength =
-          this.baseBloomStrength * (0.84 + this.smoothedSunVis * 0.22 + diamondPulse * 0.30);
+          this.baseBloomStrength *
+          (0.84 + this.fastSunVis * 0.20 + diamondPulse * 0.28 + irisFirstLightKiss * 0.22);
       }
 
       // Low-pass filter clock backdrop luminance smoothly so clock readability NEVER flickers!
@@ -484,6 +556,21 @@ export class CosmosEngine {
         this.composer.render();
       } else {
         this.renderer.render(this.scene, this.camera);
+      }
+
+      // Optical Cinema Lens Flare Overlay (strictly zero when Sun is occluded!)
+      this.lensFlare.update(
+        this.solarSystem.nodes.sun.root.position,
+        this.camera,
+        rawSunVis,
+        dt,
+        elapsedSec,
+      );
+      if (this.lensFlare.isVisible()) {
+        const prevAutoClear = this.renderer.autoClear;
+        this.renderer.autoClear = false;
+        this.renderer.render(this.lensFlare.overlayScene, this.lensFlare.overlayCamera);
+        this.renderer.autoClear = prevAutoClear;
       }
 
       if (this.settings.showLabels && !this.idleDetector.getIsIdle()) {
@@ -623,6 +710,7 @@ export class CosmosEngine {
     this.cameraController.dispose();
     this.audio.dispose();
     this.solarSystem.dispose();
+    this.lensFlare.dispose();
     this.textures.dispose();
     this.composer.dispose();
     this.renderer.dispose();

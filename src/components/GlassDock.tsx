@@ -127,6 +127,17 @@ export const GlassDock: React.FC<GlassDockProps> = ({
             </button>
             <button
               type="button"
+              className="featured-scene-btn featured-scene-btn-hero"
+              onClick={() => {
+                onSelectFeaturedScene('earth-aurora-dawn');
+                setOpenPopover(null);
+              }}
+            >
+              <Sparkles size={14} />
+              <span>極光晨曦</span>
+            </button>
+            <button
+              type="button"
               className="featured-scene-btn"
               onClick={() => {
                 onSelectFeaturedScene('earth-aurora');
