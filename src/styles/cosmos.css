@@ -152,14 +152,14 @@ body,
   align-items: baseline;
 }
 
-/* Fixed-width horology digit cells sized to Italiana's widest numeral ('0' = 0.78em):
-   preserves pure unstretched Italiana proportions with 0.00px horizontal jitter on every tick! */
+/* Tightened fixed-width horology digit cells (~19% tighter than 0.78em):
+   preserves 100% pure unstretched Italiana proportions with cohesive watchmaker spacing & 0.00px jitter! */
 .clock-digit {
   display: inline-flex;
   align-items: baseline;
   justify-content: center;
-  width: 0.78em;
-  flex: 0 0 0.78em;
+  width: 0.63em;
+  flex: 0 0 0.63em;
   text-align: center;
 }
 
@@ -167,9 +167,9 @@ body,
   display: inline-flex;
   align-items: baseline;
   justify-content: center;
-  width: 0.34em;
-  flex: 0 0 0.34em;
-  opacity: 0.82;
+  width: 0.24em;
+  flex: 0 0 0.24em;
+  opacity: 0.80;
   transform: translateY(-0.04em);
 }
 
@@ -180,9 +180,9 @@ body,
 
 .clock-ampm {
   font-size: 0.28em;
-  letter-spacing: 0.14em;
-  margin-left: 0.34em;
-  width: 2.4em;
+  letter-spacing: 0.12em;
+  margin-left: 0.28em;
+  width: 2.2em;
   display: inline-block;
   text-align: left;
   opacity: 0.78;
@@ -194,9 +194,9 @@ body,
   display: inline-flex;
   align-items: baseline;
   font-size: 0.34em;
-  margin-left: 0.32em;
-  width: 1.56em;
-  flex: 0 0 1.56em;
+  margin-left: 0.22em;
+  width: 1.26em;
+  flex: 0 0 1.26em;
   opacity: 0.66;
 }
 
@@ -204,41 +204,41 @@ body,
   display: inline-flex;
   align-items: baseline;
   justify-content: center;
-  width: 0.78em;
-  flex: 0 0 0.78em;
+  width: 0.63em;
+  flex: 0 0 0.63em;
   text-align: center;
 }
 
 .clock-date-row {
-  margin-top: 9px;
+  margin-top: 7px;
   font-family: var(--font-clock-date);
   font-weight: 400;
   font-variant-numeric: lining-nums tabular-nums;
   font-feature-settings: "tnum" 1;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.075em;
   opacity: 0.86;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   white-space: nowrap; /* Strictly prevents awkward multi-line date wrapping! */
 }
 
 .clock-date-num {
   display: inline-block;
-  min-width: 3.1em;
+  min-width: 2.38em;
   text-align: center;
 }
 
 .clock-date-num-sm {
   display: inline-block;
-  min-width: 1.45em;
+  min-width: 1.18em;
   text-align: center;
 }
 
 .clock-weekday {
   display: inline-block;
-  min-width: 3.4em;
-  text-align: left;
+  min-width: 2.95em;
+  text-align: center;
 }
 
 .clock-date-sep {
@@ -1008,4 +1008,83 @@ body,
     font-size: 10.5px;
     opacity: 0.62;
   }
+}
+
+/* ======================== PERFORMANCE DIAGNOSTICS HUD ======================== */
+.perf-diag-panel {
+  position: absolute;
+  bottom: calc(88px + var(--safe-bottom));
+  left: calc(18px + var(--safe-left));
+  z-index: 42;
+  width: min(338px, calc(100vw - 36px));
+  padding: 10px 13px;
+  border-radius: 14px;
+  font-family: var(--font-sans);
+  color: rgba(235, 240, 248, 0.92);
+  pointer-events: auto;
+}
+
+.perf-diag-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--accent-champagne);
+  padding-bottom: 6px;
+  margin-bottom: 7px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.perf-diag-close {
+  background: transparent;
+  border: none;
+  color: rgba(235, 240, 248, 0.65);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 6px;
+}
+
+.perf-diag-close:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.perf-diag-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+}
+
+.perf-diag-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.perf-diag-wide {
+  grid-column: 1 / -1;
+}
+
+.perf-diag-label {
+  font-size: 9.5px;
+  color: rgba(196, 208, 226, 0.62);
+  letter-spacing: 0.03em;
+}
+
+.perf-diag-val {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(242, 246, 252, 0.94);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.perf-diag-gpu {
+  font-size: 10px;
+  color: rgba(208, 224, 242, 0.85);
 }

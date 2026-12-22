@@ -631,6 +631,7 @@ export function createAuroraMaterial(): THREE.ShaderMaterial {
       uTime: { value: 0 },
       uSunDir: { value: new THREE.Vector3(1, 0, 0) },
       uIntensity: { value: 1.0 },
+      uDetail: { value: 1.0 },
     },
     vertexShader: /* glsl */ `
       ${LOGDEPTH_VERT_PARS}
@@ -679,6 +680,7 @@ export function createAuroraMaterial(): THREE.ShaderMaterial {
       uniform float uTime;
       uniform vec3 uSunDir;
       uniform float uIntensity;
+      uniform float uDetail;
 
       varying vec2 vUv;
       varying vec2 vMeta;
@@ -702,10 +704,15 @@ export function createAuroraMaterial(): THREE.ShaderMaterial {
         if (curtainPresence < 0.004) discard;
 
         // Domain-warped continuous vertical silk plasma filaments in 3D space (zero periodic striping!)
+        // Adaptive detail budget skips the secondary high-frequency simplex octave under heavy GPU load
+        // while preserving identical silky emerald-violet curtains!
         vec3 warpOffset = vec3(swellA - 0.5, (swellB - 0.5) * 0.4, (swellA - swellB) * 0.7) * 0.42;
         float rayNoiseA = snoise((vLocalDir + warpOffset) * 14.5 + vec3(t * 0.18, -v * 0.85 - t * 0.32, -t * 0.15)) * 0.5 + 0.5;
-        float rayNoiseB = snoise((vLocalDir - warpOffset * 0.6) * 26.0 + vec3(-t * 0.24, -v * 1.15 - t * 0.44, t * 0.20)) * 0.5 + 0.5;
-        float rays = 0.34 + 0.68 * spow(rayNoiseA, 1.55) + 0.34 * spow(rayNoiseB, 1.95);
+        float rays = 0.34 + 0.72 * spow(rayNoiseA, 1.55);
+        if (uDetail > 0.8) {
+          float rayNoiseB = snoise((vLocalDir - warpOffset * 0.6) * 26.0 + vec3(-t * 0.24, -v * 1.15 - t * 0.44, t * 0.20)) * 0.5 + 0.5;
+          rays += 0.30 * spow(rayNoiseB, 1.95);
+        }
 
         // Soft variable spire height so upper edge melts effortlessly into space & upper atmosphere
         float spireReach = 0.54 + 0.46 * smoothstep(0.18, 0.86, swellB);

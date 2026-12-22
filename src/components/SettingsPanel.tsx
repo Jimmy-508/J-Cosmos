@@ -91,16 +91,35 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         <div className="settings-row">
           <span>幀率目標</span>
           <div className="segmented">
-            {([60, 30] as FpsLimit[]).map((fps) => (
+            {(['auto', 30, 60] as FpsLimit[]).map((fps) => (
               <button
-                key={fps}
+                key={String(fps)}
                 type="button"
                 className={settings.fpsLimit === fps ? 'active' : ''}
                 onClick={() => update({ fpsLimit: fps })}
               >
-                {fps} FPS
+                {fps === 'auto' ? '自動' : `${fps} FPS`}
               </button>
             ))}
+          </div>
+        </div>
+        <div className="settings-row">
+          <span>效能診斷面板</span>
+          <div className="segmented">
+            <button
+              type="button"
+              className={settings.showPerfOverlay ? 'active' : ''}
+              onClick={() => update({ showPerfOverlay: true })}
+            >
+              顯示
+            </button>
+            <button
+              type="button"
+              className={!settings.showPerfOverlay ? 'active' : ''}
+              onClick={() => update({ showPerfOverlay: false })}
+            >
+              隱藏
+            </button>
           </div>
         </div>
         <div className="settings-row">
@@ -380,7 +399,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
       {/* 6. Ephemeris & Credits */}
       <div className="settings-section">
-        <div className="settings-section-title">J-Cosmos V1.6 — 天文引擎與材質授權</div>
+        <div className="settings-section-title">J-Cosmos V1.7 — 天文引擎與材質授權</div>
         <p style={{ fontSize: 11, lineHeight: 1.55, color: 'var(--text-muted)' }}>
           天文運算採 <strong style={{ color: 'var(--text-secondary)' }}>astronomy-engine</strong>（VSOP87 行星理論、ELP/MPP02 月球理論、IAU 2006/2000A 地球自轉 GAST、Meeus 伽利略衛星理論）及 IAU 2018 軸向自轉元素（適用 1900–2100 年，精度 ±1 角分內）。支援完整離線 PWA 與自託管 OFL 1.1 字型。
           <br />

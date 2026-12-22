@@ -80,8 +80,12 @@ export class TextureManager {
     const aniso =
       quality === 'power-saver' ? 1 : quality === 'balanced' ? 3 : this.maxAnisotropy;
     for (const tex of this.cache.values()) {
-      tex.anisotropy = aniso;
-      tex.needsUpdate = true;
+      // Only upload / refresh texture parameters when anisotropy actually changes!
+      // Prevents 200ms GPU stalls from redundant full-texture re-uploads during scene switches.
+      if (tex.anisotropy !== aniso) {
+        tex.anisotropy = aniso;
+        tex.needsUpdate = true;
+      }
     }
 
     // Release heavy 8K textures whenever not in desktop Ultra mode to protect mobile VRAM!

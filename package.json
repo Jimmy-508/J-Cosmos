@@ -1,9 +1,9 @@
 {
   "name": "j-cosmos",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "private": true,
   "type": "module",
-  "description": "J-Cosmos V1.6 Cinematic Director, Optical Stability & Performance Edition - Real-time 3D Universe Exploration & Immersive Live Screensaver",
+  "description": "J-Cosmos V1.7 Performance, Frame Pacing, Horology Refinement & Starfield Fix - Real-time 3D Universe Exploration & Immersive Live Screensaver",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",

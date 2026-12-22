@@ -19,7 +19,7 @@ export type ScaleMode = 'viewing' | 'astronomical';
 export type QualityTier = 'auto' | 'ultra' | 'balanced' | 'power-saver';
 export type ResolvedQuality = 'power-saver' | 'balanced' | 'ultra';
 
-export type FpsLimit = 60 | 30;
+export type FpsLimit = 'auto' | 30 | 60;
 
 export type ClockPosition =
   | 'top-left'
@@ -58,6 +58,7 @@ export interface AppSettings {
   showLabels: boolean;
   showOrbits: boolean;
   showMeteors: boolean;
+  showPerfOverlay: boolean;
   clock: ClockSettings;
   audio: AudioSettings;
   autoRoam: AutoRoamSettings;
@@ -150,8 +151,20 @@ export interface ProjectedLabel {
 
 export interface RuntimeStats {
   fps: number;
+  avgFrameMs?: number;
   p95FrameMs?: number;
+  onePctLowFps?: number;
+  frameJitterMs?: number;
   resolutionScale?: number;
+  effectivePixelRatio?: number;
+  effectiveFpsTarget?: 30 | 60;
+  drawCalls?: number;
+  triangles?: number;
+  memoryGeometries?: number;
+  memoryTextures?: number;
+  gpuRenderer?: string | null;
+  jsHeapUsedMB?: number | null;
+  jsHeapLimitMB?: number | null;
   resolvedQuality: ResolvedQuality;
   cameraMode: CameraMode;
   activeRoamScene: RoamSceneInfo | null;

@@ -88,7 +88,12 @@ export class CosmosEngine {
   private readonly projVec = new THREE.Vector3();
   private readonly _rotAxis = new THREE.Vector3();
   private readonly _rotDeltaQ = new THREE.Quaternion();
+  private readonly simDate = new Date();
   private lastSimEpochMsForInterp = 0;
+  private smoothedDt = 1 / 60;
+  private lastSceneDrawCalls = 0;
+  private lastSceneTriangles = 0;
+  private gpuRendererInfo: string | null = null;
 
   constructor(
     private readonly container: HTMLElement,
@@ -108,6 +113,7 @@ export class CosmosEngine {
       alpha: false,
     });
     this.renderer.setSize(width, height);
+    this.renderer.info.autoReset = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -246,9 +252,24 @@ export class CosmosEngine {
     this.applyActiveQualityProfile();
     this.audio.configure(this.settings.audio.enabled, this.settings.audio.volume);
 
-    // Pre-compile scene shaders once at startup to eliminate first-transition compilation stutter!
+    // Query real GPU renderer info once (null if browser blocks WEBGL_debug_renderer_info — NEVER faked!)
+    try {
+      const gl = this.renderer.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      if (dbg) {
+        const rawRenderer = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+        if (typeof rawRenderer === 'string' && rawRenderer.trim().length > 0) {
+          this.gpuRendererInfo = rawRenderer.trim();
+        }
+      }
+    } catch {
+      this.gpuRendererInfo = null;
+    }
+
+    // Pre-compile BOTH main 3D scene AND lens flare overlay shaders once at startup!
     try {
       this.renderer.compile(this.scene, this.camera);
+      this.renderer.compile(this.lensFlare.overlayScene, this.lensFlare.overlayCamera);
     } catch {
       // Ignore compile hint failure on restricted WebGL contexts
     }
@@ -273,13 +294,17 @@ export class CosmosEngine {
         const flareUv = this.lensFlare.getFlareScreenUv();
         return {
           fps: perf.avgFps,
+          avgFrameMs: perf.avgFrameMs,
           onePctLowFps: perf.onePctLowFps,
           p95FrameMs: perf.p95FrameMs,
           p99FrameMs: perf.p99FrameMs,
+          frameJitterMs: perf.frameJitterMs,
           longFrameCount: perf.longFrameCount,
+          effectiveFpsTarget: perf.effectiveFpsTarget,
           resolutionScale: perf.resolutionScale,
           effectivePixelRatio: perf.effectivePixelRatio,
           quality: perf.resolvedQuality,
+          gpuRenderer: this.gpuRendererInfo,
           mode: this.cameraController.getMode(),
           focus: this.cameraController.getFocusBody(),
           roamScene: this.cameraController.roamDirector.getActiveSceneInfo(),
@@ -296,8 +321,8 @@ export class CosmosEngine {
           orbitsVisible: this.solarSystem.isOrbitsVisible(),
           cameraFov: this.camera.fov,
           panOffset: this.cameraController.getPanOffset(),
-          drawCalls: this.renderer.info.render.calls,
-          triangles: this.renderer.info.render.triangles,
+          drawCalls: this.lastSceneDrawCalls,
+          triangles: this.lastSceneTriangles,
           memoryGeometries: this.renderer.info.memory.geometries,
           memoryTextures: this.renderer.info.memory.textures,
         };
@@ -489,6 +514,7 @@ export class CosmosEngine {
       this.bloomPass.setSize(bloomW, bloomH);
     }
 
+    this.solarSystem.setStarfieldPixelRatio(effectiveDpr);
     this.solarSystem.applyQuality(profile.tier, this.cameraController.getFocusBody(), profile);
   }
 
@@ -536,14 +562,23 @@ export class CosmosEngine {
       // Pause GPU/CPU load completely while tab is hidden or WebGL context is lost
       if (this.isDocumentHidden || this.isContextLost) return;
 
-      const minIntervalMs = this.settings.fpsLimit === 30 ? 1000 / 30.5 : 0;
-      if (minIntervalMs > 0 && nowPerf - this.lastRenderPerfMs < minIntervalMs) {
+      // Vsync-aligned Frame Pacing:
+      // At 30 FPS target, gate at 27.5ms (midway between 1 vsync 16.7ms and 2 vsyncs 33.3ms)
+      // so 60Hz/120Hz displays lock cleanly to uniform 33.33ms cadence without 50ms beat hitches!
+      const effectiveFpsTarget = this.qualityManager.getEffectiveFpsTarget();
+      if (effectiveFpsTarget === 30 && nowPerf - this.lastRenderPerfMs < 27.5) {
         return;
       }
 
       const rawFrameMs = Math.max(1, nowPerf - this.lastFramePerfMs);
-      // Wall-clock independent delta time (safe 0.15s clamp against tab-sleep jumps)
-      const dt = Math.min(0.15, rawFrameMs / 1000);
+      // Wall-clock independent delta time (clamped against sleep spikes) + gentle jitter smoothing
+      // for silk-smooth camera panning even under OS/screen-recorder timer wobble!
+      const clampedDt = Math.min(0.12, rawFrameMs / 1000);
+      this.smoothedDt =
+        Math.abs(clampedDt - this.smoothedDt) > 0.045
+          ? clampedDt
+          : this.smoothedDt * 0.35 + clampedDt * 0.65;
+      const dt = this.smoothedDt;
       this.lastFramePerfMs = nowPerf;
       this.lastRenderPerfMs = nowPerf;
 
@@ -556,13 +591,14 @@ export class CosmosEngine {
         shotProg >= 0.20 &&
         shotProg <= 0.84;
 
-      // Feed real frame time into hysteresis-guarded Adaptive Quality & Dynamic Resolution Scaling
+      // Feed real frame time into hysteresis-guarded Adaptive Quality & Auto-FPS manager
       if (this.qualityManager.recordFrame(rawFrameMs, nowPerf, !isClimaxScene)) {
         this.applyActiveQualityProfile();
       }
 
       const timeSnap = this.timeEngine.tick();
-      const simDate = new Date(timeSnap.simEpochMs);
+      this.simDate.setTime(timeSnap.simEpochMs);
+      const simDate = this.simDate;
 
       // Independent display scale management:
       // - Cinematic / Auto-Roam scenes always render in authored viewing proportions (blend = 0)
@@ -661,6 +697,7 @@ export class CosmosEngine {
       const rawLum = this.estimateClockBackdropLuminance(this.settings.clock.position);
       this.smoothedClockLum += (rawLum - this.smoothedClockLum) * (1.0 - Math.exp(-1.8 * Math.max(0.001, dt)));
 
+      this.renderer.info.reset();
       if (this.useComposer) {
         this.composer.render();
       } else {
@@ -683,13 +720,18 @@ export class CosmosEngine {
         this.renderer.render(this.lensFlare.overlayScene, this.lensFlare.overlayCamera);
         this.renderer.autoClear = prevAutoClear;
       }
+      // Capture true total frame draw calls & triangles across 3D scene + post-processing + flare overlay!
+      this.lastSceneDrawCalls = this.renderer.info.render.calls;
+      this.lastSceneTriangles = this.renderer.info.render.triangles;
 
       if (this.settings.showLabels && !this.idleDetector.getIsIdle()) {
         this.emitProjectedLabels();
       }
 
-      // Decoupled React HUD sync (~4 Hz) + Proactive Next-Scene Texture Pre-Warming
-      if (nowPerf - this.lastUiSyncMs >= 240) {
+      // Decoupled React HUD sync: ~3.5 Hz while active or diagnostics visible, ~1 Hz while idle screensaver!
+      const isIdleNow = this.idleDetector.getIsIdle();
+      const uiSyncIntervalMs = isIdleNow && !this.settings.showPerfOverlay ? 950 : 280;
+      if (nowPerf - this.lastUiSyncMs >= uiSyncIntervalMs) {
         this.lastUiSyncMs = nowPerf;
         this.callbacks.onTimeUpdate(timeSnap);
 
@@ -710,16 +752,31 @@ export class CosmosEngine {
           }
         }
 
-        const telemetry = focus
-          ? computeBodyTelemetry(focus, simDate, this.latestFrame)
-          : null;
-        this.callbacks.onTelemetryUpdate(telemetry);
+        if (!isIdleNow) {
+          const telemetry = focus
+            ? computeBodyTelemetry(focus, simDate, this.latestFrame)
+            : null;
+          this.callbacks.onTelemetryUpdate(telemetry);
+        }
 
         const perf = this.qualityManager.getMetrics();
+        const mem = (performance as unknown as { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } }).memory;
         this.callbacks.onStatsUpdate({
           fps: perf.avgFps,
+          avgFrameMs: perf.avgFrameMs,
           p95FrameMs: perf.p95FrameMs,
+          onePctLowFps: perf.onePctLowFps,
+          frameJitterMs: perf.frameJitterMs,
           resolutionScale: perf.resolutionScale,
+          effectivePixelRatio: perf.effectivePixelRatio,
+          effectiveFpsTarget: perf.effectiveFpsTarget,
+          drawCalls: this.lastSceneDrawCalls,
+          triangles: this.lastSceneTriangles,
+          memoryGeometries: this.renderer.info.memory.geometries,
+          memoryTextures: this.renderer.info.memory.textures,
+          gpuRenderer: this.gpuRendererInfo,
+          jsHeapUsedMB: mem ? Number((mem.usedJSHeapSize / 1048576).toFixed(1)) : null,
+          jsHeapLimitMB: mem ? Number((mem.jsHeapSizeLimit / 1048576).toFixed(0)) : null,
           resolvedQuality: perf.resolvedQuality,
           cameraMode: this.cameraController.getMode(),
           activeRoamScene: this.cameraController.roamDirector.getActiveSceneInfo(),

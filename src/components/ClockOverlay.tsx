@@ -80,13 +80,22 @@ export const ClockOverlay: React.FC<ClockOverlayProps> = ({
 
   if (!settings.enabled) return null;
 
+  const clockTestOverride =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('clockTest')
+      : null;
+
   const hoursRaw = nowDate.getHours();
-  const minutes = String(nowDate.getMinutes()).padStart(2, '0');
+  const minutesReal = String(nowDate.getMinutes()).padStart(2, '0');
   const seconds = String(nowDate.getSeconds()).padStart(2, '0');
   const isPm = hoursRaw >= 12;
-  const displayHour = settings.format24h
+  const displayHourReal = settings.format24h
     ? String(hoursRaw).padStart(2, '0')
     : String(hoursRaw % 12 === 0 ? 12 : hoursRaw % 12).padStart(2, '0');
+
+  const testMatch = clockTestOverride?.match(/^(\d{2}):(\d{2})$/);
+  const displayHour = testMatch ? testMatch[1] : displayHourReal;
+  const minutes = testMatch ? testMatch[2] : minutesReal;
 
   const h0 = displayHour[0];
   const h1 = displayHour[1];
@@ -152,9 +161,9 @@ export const ClockOverlay: React.FC<ClockOverlayProps> = ({
 
       <div className="clock-date-row">
         <span className="clock-date-text">
-          <span className="clock-date-num">{year}</span> 年{' '}
-          <span className="clock-date-num-sm">{month}</span> 月{' '}
-          <span className="clock-date-num-sm">{day}</span> 日
+          <span className="clock-date-num">{year}</span>年
+          <span className="clock-date-num-sm">{month}</span>月
+          <span className="clock-date-num-sm">{day}</span>日
         </span>
         <span className="clock-date-sep">·</span>
         <span className="clock-weekday">{weekday}</span>

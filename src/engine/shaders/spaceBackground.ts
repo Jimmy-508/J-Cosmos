@@ -34,6 +34,7 @@ export function createMilkyWayDome(milkyWayMap: THREE.Texture): THREE.Mesh {
     uniforms: {
       uMap: { value: milkyWayMap },
       uExposure: { value: 0.62 },
+      uDetail: { value: 1.0 },
     },
     vertexShader: /* glsl */ `
       ${LOGDEPTH_VERT_PARS}
@@ -51,13 +52,15 @@ export function createMilkyWayDome(milkyWayMap: THREE.Texture): THREE.Mesh {
       ${SIMPLEX_3D_GLSL}
       uniform sampler2D uMap;
       uniform float uExposure;
+      uniform float uDetail;
       varying vec2 vUv;
       varying vec3 vDir;
 
       void main() {
         vec3 tex = texture2D(uMap, vUv).rgb;
         // Preserve deep velvety cosmic black floor while revealing crisp Milky Way structure (NaN-safe spow3!)
-        vec3 mw = spow3(max(tex, vec3(0.0)), vec3(1.55)) * uExposure;
+        // Soft-cap peaks below Bloom threshold (0.86) so baked background stars NEVER spawn low-res Bloom squares!
+        vec3 mw = min(spow3(max(tex, vec3(0.0)), vec3(1.55)) * uExposure, vec3(0.72));
         float mwLum = dot(mw, vec3(0.299, 0.587, 0.114));
 
         vec3 coolMw = vec3(mwLum) * vec3(0.86, 0.92, 1.06);
@@ -67,8 +70,12 @@ export function createMilkyWayDome(milkyWayMap: THREE.Texture): THREE.Mesh {
         float wideHalo = exp(-pow(vDir.y * 2.2, 2.0));
 
         float n1 = fbm(vDir * 3.4 + vec3(1.4, -0.7, 2.1)) * 0.5 + 0.5;
-        float n2 = fbm(vDir * 7.2 + vec3(n1 * 1.15, 0.5, -1.8)) * 0.5 + 0.5;
-        float fineDust = fbm(vDir * 11.5 + vec3(-2.3, 1.1, 0.9)) * 0.5 + 0.5;
+        float n2 = uDetail > 0.8
+          ? fbm(vDir * 7.2 + vec3(n1 * 1.15, 0.5, -1.8)) * 0.5 + 0.5
+          : n1;
+        float fineDust = uDetail > 0.8
+          ? fbm(vDir * 11.5 + vec3(-2.3, 1.1, 0.9)) * 0.5 + 0.5
+          : n1 * 0.92;
         float dustRift = smoothstep(0.42, 0.72, fineDust);
 
         // Restrained, high-contrast deep-space filaments & interstellar dust rifts (NO blurry purple fog!)
@@ -78,7 +85,7 @@ export function createMilkyWayDome(milkyWayMap: THREE.Texture): THREE.Mesh {
 
         float darkLaneMask = 1.0 - dustRift * galBand * 0.64;
         vec3 deepSpaceBase = vec3(0.0022, 0.0034, 0.0068);
-        vec3 finalCol = deepSpaceBase + (gradedMw + blueNeb + violetNeb + warmGoldDust) * darkLaneMask;
+        vec3 finalCol = min(deepSpaceBase + (gradedMw + blueNeb + violetNeb + warmGoldDust) * darkLaneMask, vec3(0.76));
 
         gl_FragColor = vec4(finalCol, 1.0);
         ${LOGDEPTH_FRAG}
@@ -186,7 +193,7 @@ export function createParallaxStarfield(starCount = 16000): THREE.Points {
         vBrightness = aBrightness;
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
         gl_Position = projectionMatrix * mvPosition;
-        gl_PointSize = clamp(aSize * uPixelRatio, 1.0, 10.5);
+        gl_PointSize = clamp(aSize * uPixelRatio, 1.25, 13.5);
         ${LOGDEPTH_VERT}
       }
     `,
@@ -196,13 +203,24 @@ export function createParallaxStarfield(starCount = 16000): THREE.Points {
       varying float vBrightness;
       void main() {
         vec2 p = (gl_PointCoord - 0.5) * 2.0;
-        float r = length(p);
-        if (r > 1.0) discard;
-        // Crisp pinpoint airy core + whisper-soft halo on bright navigational stars
-        float core = exp(-r * r * 9.0);
-        float halo = exp(-r * 3.2) * (0.24 + 0.24 * vBrightness);
-        float alpha = (core + halo) * vBrightness;
-        gl_FragColor = vec4(vColor * alpha, clamp(alpha, 0.0, 1.0));
+        float r2 = dot(p, p);
+        if (r2 >= 1.0) discard;
+        float r = sqrt(r2);
+
+        // Smooth circular window guaranteed to reach EXACT 0.0 well before the point-sprite boundary (r=0.94):
+        // completely eliminates any visible point-sprite edge or square bounding box!
+        float edgeFade = 1.0 - smoothstep(0.40, 0.94, r);
+        edgeFade *= edgeFade;
+
+        // Crisp pinpoint optical Airy core + serene circular radial halo (rendered at full native resolution)
+        float core = exp(-r2 * 18.0);
+        float halo = exp(-r2 * 4.2) * (0.16 + 0.16 * vBrightness) * edgeFade;
+        // Strictly cap peak luminance below Bloom high-pass threshold (0.86) so pinpoint stars NEVER alias
+        // into UnrealBloomPass low-res mip-4 squares or flicker during sub-pixel camera motion!
+        float intensity = min((core * edgeFade + halo) * vBrightness * 0.84, 0.78);
+        if (intensity < 0.002) discard;
+
+        gl_FragColor = vec4(vColor * intensity, 1.0);
         ${LOGDEPTH_FRAG}
       }
     `,

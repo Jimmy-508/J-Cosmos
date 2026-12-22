@@ -169,6 +169,9 @@ export class SolarSystem {
   private readonly _vTanRight = new THREE.Vector3();
   private readonly _vShiftAccum = new THREE.Vector3();
   private readonly _vCentroid = new THREE.Vector3();
+  private readonly _frustum = new THREE.Frustum();
+  private readonly _projScreenMatrix = new THREE.Matrix4();
+  private readonly _cullSphere = new THREE.Sphere();
 
   constructor(private readonly textures: TextureManager) {
     this.sunLight = new THREE.PointLight('#fff0dc', 1.45, 0, 0);
@@ -648,6 +651,8 @@ export class SolarSystem {
           : 2200;
     if (profile) {
       this.starfield.geometry.setDrawRange(0, profile.starCount);
+      this.earthAuroraMat.uniforms.uDetail.value = profile.shaderDetail;
+      (this.milkyWayDome.material as THREE.ShaderMaterial).uniforms.uDetail.value = profile.shaderDetail;
     }
     this.earthAuroraMat.uniforms.uIntensity.value = quality === 'power-saver' ? 0.96 : 1.08;
 
@@ -663,6 +668,10 @@ export class SolarSystem {
         this.textures.requestUltraUpgrade('moon', quality, true);
       }
     }
+  }
+
+  public setStarfieldPixelRatio(dpr: number): void {
+    (this.starfield.material as THREE.ShaderMaterial).uniforms.uPixelRatio.value = Math.min(dpr, 2.0);
   }
 
   public update(
@@ -687,18 +696,19 @@ export class SolarSystem {
     // Fixes the 36.5s-37s sudden Sun pop permanently: when a sunrise or planetary scene ends and
     // transitions to another planet or overview, the Sun NEVER jumps on focusBody change — it only
     // expands smoothly once the camera physically pulls far away from all planets into deep space!
+    let minPlanetNormDist = Infinity;
+    for (const id of BODY_ORDER) {
+      if (id === 'sun') continue;
+      const st = frame[id];
+      const dx = camera.position.x - (st.worldPos.x - originWorld.x);
+      const dy = camera.position.y - (st.worldPos.y - originWorld.y);
+      const dz = camera.position.z - (st.worldPos.z - originWorld.z);
+      const normD = Math.hypot(dx, dy, dz) / Math.max(st.worldRadius, 0.05);
+      if (normD < minPlanetNormDist) minPlanetNormDist = normD;
+    }
+
     let targetSunR = frame.sun.worldRadius;
     if (astroScaleBlend < 0.999) {
-      let minPlanetNormDist = Infinity;
-      for (const id of BODY_ORDER) {
-        if (id === 'sun') continue;
-        const st = frame[id];
-        const dx = camera.position.x - (st.worldPos.x - originWorld.x);
-        const dy = camera.position.y - (st.worldPos.y - originWorld.y);
-        const dz = camera.position.z - (st.worldPos.z - originWorld.z);
-        const normD = Math.hypot(dx, dy, dz) / Math.max(st.worldRadius, 0.05);
-        if (normD < minPlanetNormDist) minPlanetNormDist = normD;
-      }
       const camToSunDist = Math.hypot(
         camera.position.x - (frame.sun.worldPos.x - originWorld.x),
         camera.position.y - (frame.sun.worldPos.y - originWorld.y),
@@ -731,16 +741,30 @@ export class SolarSystem {
     const sunRenderR = this.smoothedSunRenderR;
     this.lastSunRenderRadius = sunRenderR;
 
+    // Build camera frustum once per frame for zero-GC off-screen planet & atmosphere culling!
+    this._projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this._frustum.setFromProjectionMatrix(this._projScreenMatrix);
+
     for (const id of BODY_ORDER) {
       const state = frame[id];
       const node = this.nodes[id];
-      node.root.position.set(
-        state.worldPos.x - originWorld.x,
-        state.worldPos.y - originWorld.y,
-        state.worldPos.z - originWorld.z,
-      );
-      node.root.scale.setScalar(id === 'sun' ? sunRenderR : state.worldRadius);
+      const rx = state.worldPos.x - originWorld.x;
+      const ry = state.worldPos.y - originWorld.y;
+      const rz = state.worldPos.z - originWorld.z;
+      const renderR = id === 'sun' ? sunRenderR : state.worldRadius;
+      node.root.position.set(rx, ry, rz);
+      node.root.scale.setScalar(renderR);
       node.bodyMesh.quaternion.copy(state.orientation);
+
+      // Keep sun & current focus always active; frustum-cull off-screen planets to save GPU draw calls!
+      if (id === 'sun' || id === focusBody) {
+        node.root.visible = true;
+      } else {
+        const boundMult = id === 'saturn' ? 2.65 : id === 'uranus' ? 2.1 : 1.15;
+        this._cullSphere.center.set(rx, ry, rz);
+        this._cullSphere.radius = renderR * boundMult;
+        node.root.visible = this._frustum.intersectsSphere(this._cullSphere);
+      }
     }
 
     // Skybox & multi-layer starfield anchored around camera
@@ -757,9 +781,14 @@ export class SolarSystem {
     const jupiterPos = this.nodes.jupiter.root.position;
 
     this.sunLight.position.copy(sunPos);
-    this.asteroidBelt.mesh.position.copy(sunPos);
-    const simDaysSinceJ2000 = (simEpochMs - Date.UTC(2000, 0, 1, 12, 0, 0)) / 86400000;
-    this.asteroidBelt.updateRotation(simDaysSinceJ2000);
+    // Hide the 2,200-instance asteroid belt (44k tris) during intimate planetary closeups (< 12 R)
+    const showAsteroids = focusBody === null || minPlanetNormDist > 12.0;
+    this.asteroidBelt.mesh.visible = showAsteroids;
+    if (showAsteroids) {
+      this.asteroidBelt.mesh.position.copy(sunPos);
+      const simDaysSinceJ2000 = (simEpochMs - Date.UTC(2000, 0, 1, 12, 0, 0)) / 86400000;
+      this.asteroidBelt.updateRotation(simDaysSinceJ2000);
+    }
 
     for (const [id, line] of this.orbitLines.entries()) {
       if (id === 'moon') {
@@ -873,9 +902,11 @@ export class SolarSystem {
     const sAtmos = this.atmosMats.get('saturn');
     if (sAtmos) sAtmos.uniforms.uSunDir.value.set(sSun.x, sSun.y, sSun.z);
 
-    // 7. Remaining planets
+    // 7. Remaining planets (with distance-aware atmosphere shell culling for sub-pixel bodies!)
     const others: BodyId[] = ['mercury', 'venus', 'mars', 'uranus', 'neptune'];
     for (const id of others) {
+      const node = this.nodes[id];
+      if (!node.root.visible) continue;
       const pSun = frame[id].trueSunDir;
       const mat = this.planetMats.get(id);
       if (mat) {
@@ -884,7 +915,16 @@ export class SolarSystem {
       }
       const atmos = this.atmosMats.get(id);
       if (atmos) {
-        atmos.uniforms.uSunDir.value.set(pSun.x, pSun.y, pSun.z);
+        const camToP = camera.position.distanceTo(node.root.position);
+        const showAtmos = camToP < frame[id].worldRadius * 52.0;
+        for (const extra of node.extras) {
+          if (extra instanceof THREE.Mesh && extra.material === atmos) {
+            extra.visible = showAtmos;
+          }
+        }
+        if (showAtmos) {
+          atmos.uniforms.uSunDir.value.set(pSun.x, pSun.y, pSun.z);
+        }
       }
     }
     this.uranusRingMat.uniforms.uSunDir.value.set(

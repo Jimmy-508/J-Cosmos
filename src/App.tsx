@@ -4,6 +4,7 @@ import { ClockOverlay } from './components/ClockOverlay';
 import { GlassDock } from './components/GlassDock';
 import { LabelsOverlay } from './components/LabelsOverlay';
 import { OfflineToast } from './components/OfflineToast';
+import { PerfDiagnosticsOverlay } from './components/PerfDiagnosticsOverlay';
 import { CosmosEngine } from './engine/CosmosEngine';
 import { OfflineManager } from './engine/pwa/OfflineManager';
 import type {
@@ -24,10 +25,11 @@ const LEGACY_SETTINGS_STORAGE_KEY = 'j-cosmos-settings-v1-1';
 const DEFAULT_SETTINGS: AppSettings = {
   scaleMode: 'viewing',
   quality: 'auto',
-  fpsLimit: 60,
+  fpsLimit: 'auto',
   showLabels: false,
   showOrbits: false,
   showMeteors: true,
+  showPerfOverlay: false,
   clock: {
     enabled: true,
     format24h: true,
@@ -55,6 +57,11 @@ function normalizeQualityTier(q: unknown): AppSettings['quality'] {
   return 'auto';
 }
 
+function normalizeFpsLimit(f: unknown): AppSettings['fpsLimit'] {
+  if (f === 'auto' || f === 30 || f === 60) return f;
+  return 'auto';
+}
+
 function loadInitialSettings(): AppSettings {
   try {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -64,6 +71,8 @@ function loadInitialSettings(): AppSettings {
         ...DEFAULT_SETTINGS,
         ...parsed,
         quality: normalizeQualityTier(parsed.quality),
+        fpsLimit: normalizeFpsLimit(parsed.fpsLimit),
+        showPerfOverlay: Boolean(parsed.showPerfOverlay),
         clock: { ...DEFAULT_SETTINGS.clock, ...(parsed.clock ?? {}) },
         audio: { ...DEFAULT_SETTINGS.audio, ...(parsed.audio ?? {}), enabled: false },
         autoRoam: { ...DEFAULT_SETTINGS.autoRoam, ...(parsed.autoRoam ?? {}) },
@@ -184,6 +193,26 @@ export const App: React.FC = () => {
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
+  // Keyboard shortcut Shift+P toggles default-hidden Performance Diagnostics Panel
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'p') {
+        setSettings((prev) => {
+          const next = { ...prev, showPerfOverlay: !prev.showPerfOverlay };
+          engineRef.current?.updateSettings(next);
+          try {
+            window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+          } catch {
+            // Ignore storage errors
+          }
+          return next;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const handleToggleFullscreen = useCallback(async () => {
     try {
       if (!document.fullscreenElement) {
@@ -287,6 +316,13 @@ export const App: React.FC = () => {
         onReturnToNow={handleReturnToNow}
         onStartRoam={handleStartRoam}
         onToggleFullscreen={handleToggleFullscreen}
+      />
+
+      <PerfDiagnosticsOverlay
+        visible={settings.showPerfOverlay}
+        stats={stats}
+        fpsMode={settings.fpsLimit}
+        onClose={() => handleSettingsChange({ ...settings, showPerfOverlay: false })}
       />
 
       <footer className="watermark">© Designed by Jimmy Lin</footer>
