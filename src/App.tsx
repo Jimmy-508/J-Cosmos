@@ -117,7 +117,11 @@ export const App: React.FC = () => {
   const [focusBody, setFocusBody] = useState<BodyId | null>('earth');
   const [telemetry, setTelemetry] = useState<BodyTelemetry | null>(null);
   const [isIdle, setIsIdle] = useState(false);
+  const [isFeaturedScene, setIsFeaturedScene] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [hasOpenMenu, setHasOpenMenu] = useState(false);
+  const [cursorHidden, setCursorHidden] = useState(false);
+  const [featuredDockPeek, setFeaturedDockPeek] = useState(false);
   const [labels, setLabels] = useState<ProjectedLabel[]>([]);
   const [offlineStatus, setOfflineStatus] = useState<OfflineStatusState>({
     phase: 'checking',
@@ -155,6 +159,7 @@ export const App: React.FC = () => {
       onTelemetryUpdate: setTelemetry,
       onStatsUpdate: setStats,
       onIdleStateChange: setIsIdle,
+      onFeaturedStateChange: setIsFeaturedScene,
       onLabelsUpdate: setLabels,
     });
     engineRef.current = engine;
@@ -269,8 +274,75 @@ export const App: React.FC = () => {
     engineRef.current?.triggerRoamPreview();
   }, []);
 
+  // Immersive Viewing Mode:
+  // Active during Fullscreen Auto-Roam OR any Featured Cinema Scene (地球日出 / 極光晨曦 / 地球極光)
+  const isImmersiveViewing =
+    (isFullscreen && (isIdle || stats.cameraMode === 'roam')) || isFeaturedScene;
+
+  // Desktop Mouse Cursor Auto-Hide (2s idle) — zero interference with touch, Esc, or featured camera shots!
+  useEffect(() => {
+    if (!isImmersiveViewing || hasOpenMenu) {
+      setCursorHidden(false);
+      if (!isFeaturedScene) setFeaturedDockPeek(false);
+      return;
+    }
+
+    let hideTimer: number | null = null;
+    let lastMouseX = -9999;
+    let lastMouseY = -9999;
+
+    const armTimer = () => {
+      if (hideTimer !== null) window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => {
+        hideTimer = null;
+        setCursorHidden(true);
+        setFeaturedDockPeek(false);
+      }, 2000);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      // Strictly mouse-only — never interferes with mobile/tablet touch pointers!
+      if (e.pointerType !== 'mouse') return;
+      if (Math.hypot(e.clientX - lastMouseX, e.clientY - lastMouseY) < 2) return;
+      lastMouseX = e.clientX;
+      lastMouseY = e.clientY;
+      setCursorHidden(false);
+      if (isFeaturedScene) {
+        setFeaturedDockPeek(true);
+      }
+      armTimer();
+    };
+
+    const onRestoreCursor = () => {
+      if (hideTimer !== null) {
+        window.clearTimeout(hideTimer);
+        hideTimer = null;
+      }
+      setCursorHidden(false);
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) onRestoreCursor();
+    };
+
+    // Start 2-second hide countdown upon entering immersive viewing mode
+    armTimer();
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('blur', onRestoreCursor);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      if (hideTimer !== null) window.clearTimeout(hideTimer);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('blur', onRestoreCursor);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [isImmersiveViewing, hasOpenMenu, isFeaturedScene]);
+
+  const dockHidden = isIdle && !featuredDockPeek && !hasOpenMenu;
+
   return (
-    <main className="cosmos-viewport">
+    <main className={`cosmos-viewport${cursorHidden ? ' cursor-hidden' : ''}`}>
       <div ref={canvasHostRef} className="cosmos-canvas-host" />
 
       <LabelsOverlay
@@ -304,7 +376,7 @@ export const App: React.FC = () => {
         timeSnapshot={timeSnapshot}
         stats={stats}
         offlineStatus={offlineStatus}
-        hidden={isIdle}
+        hidden={dockHidden}
         isFullscreen={isFullscreen}
         onSettingsChange={handleSettingsChange}
         onSelectBody={handleSelectBody}
@@ -316,6 +388,7 @@ export const App: React.FC = () => {
         onReturnToNow={handleReturnToNow}
         onStartRoam={handleStartRoam}
         onToggleFullscreen={handleToggleFullscreen}
+        onMenuOpenChange={setHasOpenMenu}
       />
 
       <PerfDiagnosticsOverlay
@@ -325,7 +398,9 @@ export const App: React.FC = () => {
         onClose={() => handleSettingsChange({ ...settings, showPerfOverlay: false })}
       />
 
-      <footer className="watermark">© Designed by Jimmy Lin</footer>
+      <footer className={`watermark${isImmersiveViewing ? ' watermark-hidden' : ''}`}>
+        © Designed by Jimmy Lin
+      </footer>
     </main>
   );
 };

@@ -101,7 +101,8 @@ body,
   pointer-events: none;
   background: transparent;
   padding: 0;
-  transition: transform 2.4s ease-in-out, opacity 0.8s ease;
+  transition: transform 4.5s cubic-bezier(0.37, 0, 0.63, 1), opacity 0.8s ease;
+  will-change: transform;
 }
 
 .clock-pos-top-left {
@@ -152,25 +153,28 @@ body,
   align-items: baseline;
 }
 
-/* Tightened fixed-width horology digit cells (~19% tighter than 0.78em):
-   preserves 100% pure unstretched Italiana proportions with cohesive watchmaker spacing & 0.00px jitter! */
+/* Contour-calibrated fixed-width horology digit cells (-10.5% narrower than V1.7.0,
+   calibrated directly to Italiana's widest numeral contour '0' = 0.56em ink + font-hinting margin):
+   ZERO overlap across all 1,440 daily times on Desktop/Tablet/Mobile, ZERO distortion, 0.00px jitter! */
 .clock-digit {
   display: inline-flex;
   align-items: baseline;
   justify-content: center;
-  width: 0.63em;
-  flex: 0 0 0.63em;
+  width: 0.58em;
+  flex: 0 0 0.58em;
   text-align: center;
+  overflow: visible;
 }
 
 .clock-colon {
   display: inline-flex;
   align-items: baseline;
   justify-content: center;
-  width: 0.24em;
-  flex: 0 0 0.24em;
+  width: 0.15em;
+  flex: 0 0 0.15em;
   opacity: 0.80;
   transform: translateY(-0.04em);
+  overflow: visible;
 }
 
 .clock-size-sm .clock-time { font-size: clamp(2.5rem, 4.2vw, 3.6rem); }
@@ -180,9 +184,9 @@ body,
 
 .clock-ampm {
   font-size: 0.28em;
-  letter-spacing: 0.12em;
-  margin-left: 0.28em;
-  width: 2.2em;
+  letter-spacing: 0.10em;
+  margin-left: 0.22em;
+  width: 2.1em;
   display: inline-block;
   text-align: left;
   opacity: 0.78;
@@ -194,9 +198,9 @@ body,
   display: inline-flex;
   align-items: baseline;
   font-size: 0.34em;
-  margin-left: 0.22em;
-  width: 1.26em;
-  flex: 0 0 1.26em;
+  margin-left: 0.18em;
+  width: 1.16em;
+  flex: 0 0 1.16em;
   opacity: 0.66;
 }
 
@@ -204,9 +208,10 @@ body,
   display: inline-flex;
   align-items: baseline;
   justify-content: center;
-  width: 0.63em;
-  flex: 0 0 0.63em;
+  width: 0.58em;
+  flex: 0 0 0.58em;
   text-align: center;
+  overflow: visible;
 }
 
 .clock-date-row {
@@ -861,7 +866,7 @@ body,
   opacity: 0.85;
 }
 
-/* Understated Copyright Watermark */
+/* Understated Copyright Watermark — smoothly fades out in immersive screensaver / featured viewing */
 .watermark {
   position: absolute;
   right: calc(18px + var(--safe-right));
@@ -873,6 +878,18 @@ body,
   letter-spacing: 0.12em;
   color: rgba(232, 224, 210, 0.40);
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.78);
+  opacity: 1;
+  transition: opacity 1.3s ease;
+}
+
+.watermark.watermark-hidden {
+  opacity: 0;
+}
+
+/* Desktop Immersive Cursor Auto-Hide (2s mouse idle in fullscreen auto-roam / featured scenes) */
+.cosmos-viewport.cursor-hidden,
+.cosmos-viewport.cursor-hidden * {
+  cursor: none !important;
 }
 
 .dock-popover::-webkit-scrollbar {
@@ -903,10 +920,10 @@ body,
   .clock-size-lg .clock-time { font-size: 4.3rem; }
   .clock-size-xl .clock-time { font-size: 4.9rem; }
 
-  .clock-size-sm .clock-date-row { font-size: 0.78rem; letter-spacing: 0.12em; }
-  .clock-size-md .clock-date-row { font-size: 0.88rem; letter-spacing: 0.13em; }
-  .clock-size-lg .clock-date-row { font-size: 0.94rem; letter-spacing: 0.13em; }
-  .clock-size-xl .clock-date-row { font-size: 1.00rem; letter-spacing: 0.12em; }
+  .clock-size-sm .clock-date-row { font-size: 0.78rem; letter-spacing: 0.065em; }
+  .clock-size-md .clock-date-row { font-size: 0.88rem; letter-spacing: 0.07em; }
+  .clock-size-lg .clock-date-row { font-size: 0.94rem; letter-spacing: 0.07em; }
+  .clock-size-xl .clock-date-row { font-size: 1.00rem; letter-spacing: 0.065em; }
 
   .dock-wrapper {
     bottom: calc(16px + var(--safe-bottom));

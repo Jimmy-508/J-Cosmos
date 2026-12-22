@@ -49,6 +49,7 @@ interface GlassDockProps {
   onReturnToNow: () => void;
   onStartRoam: () => void;
   onToggleFullscreen: () => void;
+  onMenuOpenChange?: (isOpen: boolean) => void;
 }
 
 function toLocalDateTimeInputValue(epochMs: number): string {
@@ -85,17 +86,24 @@ export const GlassDock: React.FC<GlassDockProps> = ({
   onReturnToNow,
   onStartRoam,
   onToggleFullscreen,
+  onMenuOpenChange,
 }) => {
   const [openPopover, setOpenPopover] = useState<PopoverKind>(null);
   const [dateDraft, setDateDraft] = useState(() =>
     toLocalDateTimeInputValue(timeSnapshot.simEpochMs),
   );
 
+  const setPopover = (next: PopoverKind) => {
+    setOpenPopover(next);
+    onMenuOpenChange?.(next !== null);
+  };
+
   const togglePopover = (kind: PopoverKind) => {
     if (kind === 'time') {
       setDateDraft(toLocalDateTimeInputValue(timeSnapshot.simEpochMs));
     }
-    setOpenPopover((prev) => (prev === kind ? null : kind));
+    const next = openPopover === kind ? null : kind;
+    setPopover(next);
   };
 
   const applyCustomDate = () => {
@@ -119,7 +127,7 @@ export const GlassDock: React.FC<GlassDockProps> = ({
               className="featured-scene-btn"
               onClick={() => {
                 onSelectFeaturedScene('earth-sunrise');
-                setOpenPopover(null);
+                setPopover(null);
               }}
             >
               <Sunrise size={14} />
@@ -130,7 +138,7 @@ export const GlassDock: React.FC<GlassDockProps> = ({
               className="featured-scene-btn featured-scene-btn-hero"
               onClick={() => {
                 onSelectFeaturedScene('earth-aurora-dawn');
-                setOpenPopover(null);
+                setPopover(null);
               }}
             >
               <Sparkles size={14} />
@@ -141,7 +149,7 @@ export const GlassDock: React.FC<GlassDockProps> = ({
               className="featured-scene-btn"
               onClick={() => {
                 onSelectFeaturedScene('earth-aurora');
-                setOpenPopover(null);
+                setPopover(null);
               }}
             >
               <Wind size={14} />
@@ -152,7 +160,7 @@ export const GlassDock: React.FC<GlassDockProps> = ({
               className={`featured-scene-btn ${focusBody === null ? 'active' : ''}`}
               onClick={() => {
                 onOverview();
-                setOpenPopover(null);
+                setPopover(null);
               }}
             >
               <Globe size={14} />
@@ -173,7 +181,7 @@ export const GlassDock: React.FC<GlassDockProps> = ({
                   className={`body-chip ${focusBody === id ? 'selected' : ''}`}
                   onClick={() => {
                     onSelectBody(id);
-                    setOpenPopover(null);
+                    setPopover(null);
                   }}
                 >
                   <span
@@ -296,7 +304,7 @@ export const GlassDock: React.FC<GlassDockProps> = ({
           className={`dock-btn ${focusBody === null ? 'active' : ''}`}
           onClick={() => {
             onOverview();
-            setOpenPopover(null);
+            setPopover(null);
           }}
           title="太陽系全景"
         >
@@ -378,7 +386,7 @@ export const GlassDock: React.FC<GlassDockProps> = ({
           type="button"
           className="dock-btn"
           onClick={() => {
-            setOpenPopover(null);
+            setPopover(null);
             onStartRoam();
           }}
           title="立即進入電影式自動漫遊"

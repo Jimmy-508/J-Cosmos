@@ -1,9 +1,9 @@
 {
   "name": "j-cosmos",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "private": true,
   "type": "module",
-  "description": "J-Cosmos V1.7 Performance, Frame Pacing, Horology Refinement & Starfield Fix - Real-time 3D Universe Exploration & Immersive Live Screensaver",
+  "description": "J-Cosmos V1.8 Horology Precision, OLED Anti-Burn-In & Immersive Cursor Edition - Real-time 3D Universe Exploration & Immersive Live Screensaver",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",

@@ -62,19 +62,31 @@ export const ClockOverlay: React.FC<ClockOverlayProps> = ({
     return () => window.clearInterval(id);
   }, [settings.enabled]);
 
+  // Screen-size-adaptive OLED anti-burn-in: shifts the entire clock+date group together
+  // every 90 seconds along a gentle golden-angle multi-directional orbit (imperceptible 4.5s glide).
   useEffect(() => {
     if (!settings.enabled || !settings.antiBurnIn) {
       setBurnShift({ x: 0, y: 0 });
       return;
     }
     let step = 0;
+    const computeAdaptiveShift = (idx: number) => {
+      const minDim = typeof window !== 'undefined' ? Math.min(window.innerWidth, window.innerHeight) : 900;
+      const maxX = minDim < 520 ? 8 : minDim < 900 ? 14 : 22;
+      const maxY = minDim < 520 ? 6 : minDim < 900 ? 10 : 14;
+      // Golden-angle multi-directional distribution prevents any pixel from accumulating static wear
+      const angle = idx * 2.39996323;
+      const radial = 0.55 + 0.45 * Math.sin(idx * 0.61803399);
+      return {
+        x: Math.round(Math.cos(angle) * maxX * radial),
+        y: Math.round(Math.sin(angle) * maxY * radial),
+      };
+    };
+
     const shiftTimer = window.setInterval(() => {
       step += 1;
-      setBurnShift({
-        x: Math.round(Math.sin(step * 0.7) * 6),
-        y: Math.round(Math.cos(step * 0.5) * 5),
-      });
-    }, 45000);
+      setBurnShift(computeAdaptiveShift(step));
+    }, 90_000);
     return () => window.clearInterval(shiftTimer);
   }, [settings.enabled, settings.antiBurnIn]);
 

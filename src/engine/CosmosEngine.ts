@@ -36,6 +36,7 @@ export interface EngineCallbacks {
   onTelemetryUpdate: (telemetry: BodyTelemetry | null) => void;
   onStatsUpdate: (stats: RuntimeStats) => void;
   onIdleStateChange: (isIdle: boolean) => void;
+  onFeaturedStateChange?: (isFeatured: boolean) => void;
   onLabelsUpdate: (labels: ProjectedLabel[]) => void;
 }
 
@@ -235,12 +236,14 @@ export class CosmosEngine {
         onIdle: () => {
           this.cameraController.enterAutoRoam();
           this.solarSystem.setOrbitsVisible(false);
+          this.callbacks.onFeaturedStateChange?.(false);
           this.callbacks.onIdleStateChange(true);
         },
         onActive: () => {
           const willMorphToAstro = this.settings.scaleMode === 'astronomical' && this.astroScaleBlend < 0.99;
           this.cameraController.exitAutoRoamSeamlessly(this.latestFrame, willMorphToAstro);
           this.solarSystem.setOrbitsVisible(this.settings.showOrbits);
+          this.callbacks.onFeaturedStateChange?.(false);
           this.callbacks.onIdleStateChange(false);
         },
       },
@@ -319,6 +322,7 @@ export class CosmosEngine {
             y: Number(flareUv.y.toFixed(4)),
           },
           orbitsVisible: this.solarSystem.isOrbitsVisible(),
+          isFeaturedScene: this.idleDetector.isFeaturedSceneMode(),
           cameraFov: this.camera.fov,
           panOffset: this.cameraController.getPanOffset(),
           drawCalls: this.lastSceneDrawCalls,
@@ -431,13 +435,14 @@ export class CosmosEngine {
         : scene === 'earth-aurora-dawn'
           ? 'earth-aurora-dawn'
           : 'earth-polar-aurora';
-    this.idleDetector.enterIdleSilently();
+    this.idleDetector.enterIdleSilently(true);
     this.cameraController.enterAutoRoam(shotId, false);
     this.solarSystem.setOrbitsVisible(false);
     this.solarSystem.setSelectedBodyHighlight('earth');
     const prof = this.qualityManager.getProfile();
     this.solarSystem.applyQuality(prof.tier, 'earth', prof);
     this.callbacks.onFocusChange('earth');
+    this.callbacks.onFeaturedStateChange?.(true);
     this.callbacks.onIdleStateChange(true);
   }
 

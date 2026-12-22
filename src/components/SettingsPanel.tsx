@@ -304,7 +304,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
 
         <div className="settings-row">
-          <span>防烙印微幅位移</span>
+          <span>防螢幕烙印模式（每 90 秒微幅位移）</span>
           <div className="segmented">
             <button
               type="button"
@@ -399,8 +399,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
       {/* 6. Ephemeris & Credits */}
       <div className="settings-section">
-        <div className="settings-section-title">J-Cosmos V1.7 — 天文引擎與材質授權</div>
+        <div className="settings-section-title">J-Cosmos V1.8 — 關於與天文引擎授權</div>
         <p style={{ fontSize: 11, lineHeight: 1.55, color: 'var(--text-muted)' }}>
+          <strong style={{ color: 'var(--accent-champagne)' }}>© Designed by Jimmy Lin</strong>
+          <br />
           天文運算採 <strong style={{ color: 'var(--text-secondary)' }}>astronomy-engine</strong>（VSOP87 行星理論、ELP/MPP02 月球理論、IAU 2006/2000A 地球自轉 GAST、Meeus 伽利略衛星理論）及 IAU 2018 軸向自轉元素（適用 1900–2100 年，精度 ±1 角分內）。支援完整離線 PWA 與自託管 OFL 1.1 字型。
           <br />
           <span style={{ color: 'rgba(218, 226, 240, 0.78)' }}>
