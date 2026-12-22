@@ -886,8 +886,19 @@ body,
   opacity: 0;
 }
 
-/* Desktop Immersive Cursor Auto-Hide (2s mouse idle in fullscreen auto-roam / featured scenes) */
+/* Desktop Immersive Cursor Auto-Hide (2s mouse idle in Manual Roam, Auto-Roam & Featured Scenes)
+   Applied at html, body, viewport, canvas-host & all descendants so zero hover/grab rules conflict! */
+html.jcosmos-cursor-hidden,
+html.jcosmos-cursor-hidden body,
+html.jcosmos-cursor-hidden .cosmos-viewport,
+html.jcosmos-cursor-hidden .cosmos-canvas-host,
+html.jcosmos-cursor-hidden .cosmos-canvas-host:active,
+html.jcosmos-cursor-hidden canvas,
+html.jcosmos-cursor-hidden *,
 .cosmos-viewport.cursor-hidden,
+.cosmos-viewport.cursor-hidden .cosmos-canvas-host,
+.cosmos-viewport.cursor-hidden .cosmos-canvas-host:active,
+.cosmos-viewport.cursor-hidden canvas,
 .cosmos-viewport.cursor-hidden * {
   cursor: none !important;
 }

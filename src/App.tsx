@@ -275,9 +275,27 @@ export const App: React.FC = () => {
   }, []);
 
   // Immersive Viewing Mode:
-  // Active during Fullscreen Auto-Roam OR any Featured Cinema Scene (地球日出 / 極光晨曦 / 地球極光)
-  const isImmersiveViewing =
-    (isFullscreen && (isIdle || stats.cameraMode === 'roam')) || isFeaturedScene;
+  // Active during Manual Roam, 10s Auto-Roam, OR Featured Cinema Scenes —
+  // works identically in Windowed mode, browser F11 fullscreen, AND JS fullscreen!
+  const isImmersiveViewing = isIdle || stats.cameraMode === 'roam' || isFeaturedScene;
+
+  // Sync cursor-hidden class onto <html> & <body> as well as <main> so Windows/macOS browsers
+  // reliably hide the OS cursor over <canvas>, overlays, and viewport edges without CSS conflicts.
+  useEffect(() => {
+    const root = document.documentElement;
+    const body = document.body;
+    if (cursorHidden) {
+      root.classList.add('jcosmos-cursor-hidden');
+      body.classList.add('jcosmos-cursor-hidden');
+    } else {
+      root.classList.remove('jcosmos-cursor-hidden');
+      body.classList.remove('jcosmos-cursor-hidden');
+    }
+    return () => {
+      root.classList.remove('jcosmos-cursor-hidden');
+      body.classList.remove('jcosmos-cursor-hidden');
+    };
+  }, [cursorHidden]);
 
   // Desktop Mouse Cursor Auto-Hide (2s idle) — zero interference with touch, Esc, or featured camera shots!
   useEffect(() => {
@@ -321,20 +339,32 @@ export const App: React.FC = () => {
       setCursorHidden(false);
     };
 
-    const onVisibility = () => {
-      if (document.hidden) onRestoreCursor();
+    const onRegainFocus = () => {
+      if (!document.hidden) {
+        armTimer();
+      }
     };
 
-    // Start 2-second hide countdown upon entering immersive viewing mode
+    const onVisibility = () => {
+      if (document.hidden) {
+        onRestoreCursor();
+      } else {
+        armTimer();
+      }
+    };
+
+    // Start 2-second hide countdown immediately upon entering roam or featured viewing
     armTimer();
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     window.addEventListener('blur', onRestoreCursor);
+    window.addEventListener('focus', onRegainFocus);
     document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       if (hideTimer !== null) window.clearTimeout(hideTimer);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('blur', onRestoreCursor);
+      window.removeEventListener('focus', onRegainFocus);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [isImmersiveViewing, hasOpenMenu, isFeaturedScene]);
