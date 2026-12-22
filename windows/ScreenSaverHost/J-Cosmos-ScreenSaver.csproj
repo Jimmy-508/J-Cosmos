@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>J-Cosmos-ScreenSaver</AssemblyName>
+    <RootNamespace>JCosmos.ScreenSaver</RootNamespace>
+    <ApplicationIcon>..\assets\J-Cosmos.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <Version>2.0.0</Version>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <FileVersion>2.0.0.0</FileVersion>
+    <Product>J-Cosmos Screen Saver</Product>
+    <Company>Jimmy Lin</Company>
+    <Authors>Jimmy Lin</Authors>
+    <Copyright>© Designed by Jimmy Lin</Copyright>
+    <Description>J-Cosmos — 即時 3D 宇宙沉浸式動態螢幕保護程式</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+    <EmbeddedResource Include="..\assets\J-Cosmos-256.png" LogicalName="JCosmos.ScreenSaver.icon256.png" />
+  </ItemGroup>
+</Project>

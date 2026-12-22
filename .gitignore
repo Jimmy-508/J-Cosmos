@@ -1,6 +1,14 @@
 # Dependencies & build output
 node_modules/
 dist/
+dist-desktop/
+dist-screensaver/
+windows/out/
+windows/DesktopHost/bin/
+windows/DesktopHost/obj/
+windows/ScreenSaverHost/bin/
+windows/ScreenSaverHost/obj/
+windows/installer/Output/
 
 # Logs & local environment
 *.log

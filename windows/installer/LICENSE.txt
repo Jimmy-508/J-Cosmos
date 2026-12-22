@@ -1,0 +1,49 @@
+﻿J-Cosmos V2.0.0 — Windows 完整桌面版與螢幕保護程式授權說明
+© Designed by Jimmy Lin
+
+========================================================================
+1. 應用程式著作權
+========================================================================
+J-Cosmos 即時宇宙探索與沉浸式動態螢保系統
+© Designed by Jimmy Lin. All rights reserved.
+
+本安裝程式包含：
+- J-Cosmos.exe（Windows 完整桌面探索版）
+- J-Cosmos.scr（Windows 原生沉浸式螢幕保護程式）
+- J-Cosmos.ico（地球軌道日出多解析度原創程式圖示）
+- 100% 離線天文材質、GLSL Shader、字型與星曆運算資源
+
+========================================================================
+2. 天文貼圖素材授權（Astronomical Textures）
+========================================================================
+Solar System Scope Textures (INOVE)
+- 來源：https://www.solarsystemscope.com/textures/
+- 授權：Creative Commons Attribution 4.0 International (CC BY 4.0)
+  https://creativecommons.org/licenses/by/4.0/
+- 原始資料依據：NASA Visible Earth Blue Marble / Black Marble、LRO、
+  Messenger、Magellan、Mars Global Surveyor、Cassini、Voyager 觀測資料。
+- 包含：太陽、水星、金星、地球（晝夜／雲層 2K 與 8K）、月球（2K 與 8K）、
+  火星、木星、土星與土星環、天王星、海王星、銀河星空背景（2K 與 8K）。
+
+J-Cosmos 原創程序化材質與著色器：
+- 木星四大伽利略衛星（埃歐、歐羅巴、蓋尼米德、卡利斯托）程序化 PBR 貼圖。
+- 地球大氣層瑞利／米氏散射、立體極光光幕、太陽日冕與光學耀光、小行星帶、
+  視差星空與低頻自然流星 GLSL Shaders。
+
+========================================================================
+3. 字型授權（Self-Hosted Fonts — SIL OFL 1.1）
+========================================================================
+所有字型皆隨安裝包內建於本機，離線運作無須連線外部字型伺服器：
+- Italiana（Santiago Orozco）：SIL Open Font License 1.1 (OFL-1.1)
+- Noto Serif TC / 思源宋體（Google & Adobe）：SIL Open Font License 1.1 (OFL-1.1)
+- Cormorant Garamond（Christian Thalmann）：SIL Open Font License 1.1 (OFL-1.1)
+- Inter（Rasmus Andersson）：SIL Open Font License 1.1 (OFL-1.1)
+
+========================================================================
+4. 開放原始碼函式庫授權
+========================================================================
+- Three.js：MIT License
+- astronomy-engine（Don Cross）：MIT License
+- React / React DOM：MIT License
+- Microsoft.Web.WebView2 SDK：Microsoft Software License Terms
+- .NET 8 Runtime：MIT License

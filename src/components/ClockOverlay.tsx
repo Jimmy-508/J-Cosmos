@@ -5,6 +5,7 @@ interface ClockOverlayProps {
   settings: ClockSettings;
   timeSnapshot: TimeSnapshot;
   backdropLuminance: number; // Low-pass smoothed 0..1 brightness behind timepiece
+  nativeLocale?: string;
 }
 
 const COLOR_MAP: Record<ClockColorPreset, string> = {
@@ -38,6 +39,7 @@ export const ClockOverlay: React.FC<ClockOverlayProps> = ({
   settings,
   timeSnapshot,
   backdropLuminance,
+  nativeLocale,
 }) => {
   const [burnShift, setBurnShift] = useState({ x: 0, y: 0 });
   const [nowDate, setNowDate] = useState(() => new Date());
@@ -121,6 +123,17 @@ export const ClockOverlay: React.FC<ClockOverlayProps> = ({
   const day = nowDate.getDate();
   const weekday = WEEKDAYS_ZH[nowDate.getDay()];
 
+  const resolvedLocale = nativeLocale || (typeof navigator !== 'undefined' ? navigator.language : 'zh-TW');
+  const useZhDate = /^zh/i.test(resolvedLocale);
+  const localizedDateStr = useZhDate
+    ? null
+    : new Intl.DateTimeFormat(resolvedLocale, {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+        weekday: 'long',
+      }).format(nowDate);
+
   const baseColor = COLOR_MAP[settings.colorPreset];
 
   // On narrow portrait phones, default top-right gracefully centers at top-center for balanced mobile composition
@@ -172,13 +185,19 @@ export const ClockOverlay: React.FC<ClockOverlayProps> = ({
       </div>
 
       <div className="clock-date-row">
-        <span className="clock-date-text">
-          <span className="clock-date-num">{year}</span>年
-          <span className="clock-date-num-sm">{month}</span>月
-          <span className="clock-date-num-sm">{day}</span>日
-        </span>
-        <span className="clock-date-sep">·</span>
-        <span className="clock-weekday">{weekday}</span>
+        {useZhDate ? (
+          <>
+            <span className="clock-date-text">
+              <span className="clock-date-num">{year}</span>年
+              <span className="clock-date-num-sm">{month}</span>月
+              <span className="clock-date-num-sm">{day}</span>日
+            </span>
+            <span className="clock-date-sep">·</span>
+            <span className="clock-weekday">{weekday}</span>
+          </>
+        ) : (
+          <span className="clock-date-text">{localizedDateStr}</span>
+        )}
       </div>
 
       {!timeSnapshot.isRealTime && (

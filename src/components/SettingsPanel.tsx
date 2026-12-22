@@ -399,7 +399,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
       {/* 6. Ephemeris & Credits */}
       <div className="settings-section">
-        <div className="settings-section-title">J-Cosmos V1.8.1 — 關於與天文引擎授權</div>
+        <div className="settings-section-title">J-Cosmos V2.0 — 關於與天文引擎授權</div>
         <p style={{ fontSize: 11, lineHeight: 1.55, color: 'var(--text-muted)' }}>
           <strong style={{ color: 'var(--accent-champagne)' }}>© Designed by Jimmy Lin</strong>
           <br />

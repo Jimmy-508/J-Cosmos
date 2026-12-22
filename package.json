@@ -1,12 +1,18 @@
 {
   "name": "j-cosmos",
-  "version": "1.8.1",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "J-Cosmos V1.8 Horology Precision, OLED Anti-Burn-In & Immersive Cursor Edition - Real-time 3D Universe Exploration & Immersive Live Screensaver",
+  "description": "J-Cosmos V2.0 — Web, Windows Desktop (EXE) & Native Screen Saver (SCR) Edition",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:web": "tsc && vite build",
+    "build:desktop": "node scripts/build-target.mjs desktop",
+    "build:screensaver": "node scripts/build-target.mjs screensaver",
+    "build:all-web": "npm run build:web && npm run build:desktop && npm run build:screensaver",
+    "build:icon": "node scripts/build-icon.mjs",
+    "build:windows": "node scripts/build-windows.mjs",
     "preview": "vite preview",
     "test:astro": "npx tsx scripts/verify-astronomy.ts"
   },

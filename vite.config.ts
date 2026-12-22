@@ -4,21 +4,55 @@ import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
-const BASE_PATH = '/J-Cosmos/';
+type BuildTarget = 'web' | 'desktop' | 'screensaver';
+
+const TARGET: BuildTarget =
+  process.env.VITE_APP_TARGET === 'desktop'
+    ? 'desktop'
+    : process.env.VITE_APP_TARGET === 'screensaver'
+      ? 'screensaver'
+      : 'web';
+
+const BASE_PATH = TARGET === 'web' ? '/J-Cosmos/' : './';
+const OUT_DIR =
+  TARGET === 'desktop'
+    ? 'dist-desktop'
+    : TARGET === 'screensaver'
+      ? 'dist-screensaver'
+      : 'dist';
 
 /**
  * Generates a versioned `dist/precache-manifest.json` and stamps the unique content hash
- * into `dist/sw.js` so GitHub Pages PWA deployments cache every hashed JS/CSS bundle,
- * self-hosted WOFF2 font, icon, and 2K astronomical texture cleanly without version conflicts.
+ * into `dist/sw.js` for Web Edition (GitHub Pages PWA), OR finalizes clean offline local bundles
+ * for Desktop Edition (`dist-desktop/`) and pure Screen Saver Edition (`dist-screensaver/`).
  */
-function jCosmosPwaPlugin(): Plugin {
+function jCosmosTargetPlugin(): Plugin {
   return {
-    name: 'j-cosmos-pwa-precache',
+    name: 'j-cosmos-target-postprocess',
     apply: 'build',
     closeBundle() {
-      const distDir = path.resolve('dist');
+      const distDir = path.resolve(OUT_DIR);
       if (!fs.existsSync(distDir)) return;
 
+      if (TARGET === 'desktop' || TARGET === 'screensaver') {
+        // Remove Web-only PWA Service Worker & manifest files from native offline bundles
+        for (const webOnly of ['sw.js', 'manifest.webmanifest']) {
+          const p = path.join(distDir, webOnly);
+          if (fs.existsSync(p)) fs.unlinkSync(p);
+        }
+        // For Screen Saver target, promote screensaver.html -> index.html cleanly
+        if (TARGET === 'screensaver') {
+          const scrHtml = path.join(distDir, 'screensaver.html');
+          const idxHtml = path.join(distDir, 'index.html');
+          if (fs.existsSync(scrHtml)) {
+            fs.renameSync(scrHtml, idxHtml);
+          }
+        }
+        console.log(`[j-cosmos] Built offline native bundle (${TARGET}) -> ${OUT_DIR}/`);
+        return;
+      }
+
+      // Web Edition: generate PWA precache manifest & versioned Service Worker
       const essential: string[] = [BASE_PATH, `${BASE_PATH}index.html`, `${BASE_PATH}manifest.webmanifest`];
       const ultra: string[] = [];
       const hash = crypto.createHash('sha256');
@@ -33,7 +67,6 @@ function jCosmosPwaPlugin(): Plugin {
             if (rel === 'sw.js' || rel === 'precache-manifest.json') continue;
             const url = `${BASE_PATH}${rel}`;
 
-            // Include hashed assets, fonts, icons, licenses, and 2K textures in essential offline cache (~11 MB)
             if (rel.startsWith('textures/8k_')) {
               ultra.push(url);
             } else {
@@ -50,7 +83,7 @@ function jCosmosPwaPlugin(): Plugin {
       walk(distDir);
       const shortHash = hash.digest('hex').slice(0, 10);
       const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8')) as { version?: string };
-      const version = `v${pkg.version ?? '1.3.0'}-${shortHash}`;
+      const version = `v${pkg.version ?? '2.0.0'}-${shortHash}`;
 
       fs.writeFileSync(
         path.join(distDir, 'precache-manifest.json'),
@@ -73,12 +106,20 @@ function jCosmosPwaPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), jCosmosPwaPlugin()],
+  plugins: [react(), jCosmosTargetPlugin()],
   base: BASE_PATH,
+  define: {
+    'import.meta.env.VITE_APP_TARGET': JSON.stringify(TARGET),
+  },
   build: {
+    outDir: OUT_DIR,
     target: 'es2022',
     sourcemap: false,
     rollupOptions: {
+      input:
+        TARGET === 'screensaver'
+          ? path.resolve('screensaver.html')
+          : path.resolve('index.html'),
       output: {
         manualChunks: {
           three: ['three'],

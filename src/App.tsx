@@ -171,8 +171,20 @@ export const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Boot Offline PWA Service Worker Manager
+  // Boot Offline PWA Service Worker Manager (Web Edition only — Desktop Edition is 100% local offline!)
+  const isDesktopTarget = import.meta.env.VITE_APP_TARGET === 'desktop';
   useEffect(() => {
+    if (isDesktopTarget) {
+      setOfflineStatus({
+        phase: 'ready',
+        loaded: 1,
+        total: 1,
+        percent: 100,
+        cacheVersion: 'Windows 本機離線資源包',
+        isNavigatorOffline: false,
+      });
+      return;
+    }
     const mgr = new OfflineManager();
     const unsub = mgr.subscribe(setOfflineStatus);
     mgr.start();
@@ -180,7 +192,7 @@ export const App: React.FC = () => {
       unsub();
       mgr.dispose();
     };
-  }, []);
+  }, [isDesktopTarget]);
 
   const handleSettingsChange = useCallback((next: AppSettings) => {
     setSettings(next);
@@ -219,6 +231,11 @@ export const App: React.FC = () => {
   }, []);
 
   const handleToggleFullscreen = useCallback(async () => {
+    const webview = (window as unknown as { chrome?: { webview?: { postMessage: (msg: unknown) => void } } }).chrome?.webview;
+    if (isDesktopTarget && webview) {
+      webview.postMessage({ type: 'toggle-fullscreen' });
+      return;
+    }
     try {
       if (!document.fullscreenElement) {
         await document.documentElement.requestFullscreen();
@@ -228,7 +245,20 @@ export const App: React.FC = () => {
     } catch {
       // Fullscreen may be unavailable on iOS Safari
     }
-  }, []);
+  }, [isDesktopTarget]);
+
+  // Listen for native Desktop host fullscreen state synchronization
+  useEffect(() => {
+    if (!isDesktopTarget) return;
+    const onNativeFs = (e: Event) => {
+      const detail = (e as CustomEvent<{ fullscreen?: boolean }>).detail;
+      if (typeof detail?.fullscreen === 'boolean') {
+        setIsFullscreen(detail.fullscreen);
+      }
+    };
+    window.addEventListener('jcosmos-native-fullscreen', onNativeFs);
+    return () => window.removeEventListener('jcosmos-native-fullscreen', onNativeFs);
+  }, [isDesktopTarget]);
 
   const handleSelectBody = useCallback((id: BodyId) => {
     engineRef.current?.flyToBody(id);
@@ -387,7 +417,7 @@ export const App: React.FC = () => {
         backdropLuminance={stats.clockBackdropLuminance}
       />
 
-      <OfflineToast status={offlineStatus} hidden={isIdle} />
+      {!isDesktopTarget && <OfflineToast status={offlineStatus} hidden={isIdle} />}
 
       <BodyTelemetryPill
         focusBody={focusBody}
