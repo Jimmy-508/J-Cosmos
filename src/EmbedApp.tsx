@@ -13,6 +13,7 @@ export const EmbedApp: React.FC = () => {
   const [labelFade, setLabelFade] = useState<'in' | 'out' | 'none'>('none');
   const [displayLabel, setDisplayLabel] = useState('');
   const [fullscreen, setFullscreen] = useState(false);
+  const [navLift, setNavLift] = useState(0);
   const [chromeVisible, setChromeVisible] = useState(false);
   const [curtain, setCurtain] = useState(true);
   const idleTimer = useRef<number | undefined>(undefined);
@@ -59,7 +60,12 @@ export const EmbedApp: React.FC = () => {
         const value = Boolean(event.data.value);
         setFullscreen(value);
         engine.setEmbedInteractive(value);
+        if (!value) setNavLift(0);
         if (value) wake();
+      } else if (type === 'sunrise-nav') {
+        // 宿主功能列高度：標籤活跟隨，滑出滑入同步移動，不固定保留高度
+        const lift = Number(event.data.lift);
+        setNavLift(Number.isFinite(lift) && lift > 0 ? lift : 0);
       } else if (type === 'pause') engine.setEmbedPaused(true);
       else if (type === 'resume') engine.setEmbedPaused(false);
     }
@@ -91,9 +97,9 @@ export const EmbedApp: React.FC = () => {
     <div style={{ position: 'fixed', inset: 0, background: '#020309', overflow: 'hidden' }}>
       <div ref={hostRef} style={{ position: 'absolute', inset: 0 }} />
       <div aria-hidden style={{
-        position:'absolute', left:'50%', bottom:26, transform:`translateX(-50%) translateY(${labelVisible?0:6}px)`,
+        position:'absolute', left:'50%', bottom:26 + navLift, transform:`translateX(-50%) translateY(${labelVisible?0:6}px)`,
         display:'flex', flexDirection:'column', alignItems:'center', gap:9,
-        opacity: labelVisible && !curtain ? 1 : 0, transition: labelFade === 'in' ? 'opacity .9s cubic-bezier(.22,.61,.36,1), transform .9s cubic-bezier(.22,.61,.36,1)' : labelFade === 'out' ? 'opacity .7s cubic-bezier(.22,.61,.36,1), transform .7s cubic-bezier(.22,.61,.36,1)' : 'none', pointerEvents:'none',
+        opacity: labelVisible && !curtain ? 1 : 0, transition: (labelFade === 'in' ? 'opacity .9s cubic-bezier(.22,.61,.36,1), transform .9s cubic-bezier(.22,.61,.36,1), ' : labelFade === 'out' ? 'opacity .7s cubic-bezier(.22,.61,.36,1), transform .7s cubic-bezier(.22,.61,.36,1), ' : '') + 'bottom .5s ease', pointerEvents:'none',
       }}>
         <span style={{width:4,height:4,borderRadius:999,background:'#f3e2b8',boxShadow:'0 0 10px 2px rgba(243,210,150,.75), 0 0 26px 6px rgba(243,210,150,.28)'}}/>
         <span style={{
