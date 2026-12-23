@@ -189,12 +189,12 @@ export class ScreenSaverEngine {
   private attachGestures(): void {
     const el = this.renderer.domElement;
     el.style.touchAction = 'pan-y';
-    let lastX=0,lastY=0,dragging=false,pinchDist=0;
+    let lastX=0,lastY=0,dragging=false,pinchDist=0,pinchMidX=0,pinchMidY=0;
     el.addEventListener('pointerdown',e=>{if(!this.interactive)return;dragging=true;lastX=e.clientX;lastY=e.clientY;});
     el.addEventListener('pointermove',e=>{if(!this.interactive||!dragging)return;this.panX+=(e.clientX-lastX)/Math.max(1,el.clientWidth);this.panY+=(e.clientY-lastY)/Math.max(1,el.clientHeight);lastX=e.clientX;lastY=e.clientY;});
     el.addEventListener('pointerup',()=>{dragging=false;});
     el.addEventListener('wheel',e=>{if(!this.interactive)return;e.preventDefault();this.zoom=Math.max(0.5,Math.min(3,this.zoom*(e.deltaY<0?1.08:0.92)));},{passive:false});
-    el.addEventListener('touchmove',e=>{if(!this.interactive||e.touches.length!==2)return;e.preventDefault();const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);if(pinchDist>0)this.zoom=Math.max(0.5,Math.min(3,this.zoom*d/pinchDist));pinchDist=d;},{passive:false});
+    el.addEventListener('touchmove',e=>{if(!this.interactive||e.touches.length!==2)return;e.preventDefault();dragging=false;const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);const mx=(e.touches[0].clientX+e.touches[1].clientX)/2,my=(e.touches[0].clientY+e.touches[1].clientY)/2;if(pinchDist>0){this.zoom=Math.max(0.5,Math.min(3,this.zoom*d/pinchDist));this.panX+=(mx-pinchMidX)/Math.max(1,el.clientWidth);this.panY+=(my-pinchMidY)/Math.max(1,el.clientHeight);}pinchDist=d;pinchMidX=mx;pinchMidY=my;},{passive:false});
     el.addEventListener('touchend',()=>{pinchDist=0;});
     el.addEventListener('dblclick',()=>{if(this.interactive)this.resetView();});
   }
