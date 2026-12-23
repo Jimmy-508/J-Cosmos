@@ -632,6 +632,7 @@ export function createAuroraMaterial(): THREE.ShaderMaterial {
       uSunDir: { value: new THREE.Vector3(1, 0, 0) },
       uIntensity: { value: 1.0 },
       uDetail: { value: 1.0 },
+      uTint: { value: new THREE.Color(1,1,1) },
     },
     vertexShader: /* glsl */ `
       ${LOGDEPTH_VERT_PARS}
@@ -681,6 +682,7 @@ export function createAuroraMaterial(): THREE.ShaderMaterial {
       uniform vec3 uSunDir;
       uniform float uIntensity;
       uniform float uDetail;
+      uniform vec3 uTint;
 
       varying vec2 vUv;
       varying vec2 vMeta;
@@ -745,6 +747,7 @@ export function createAuroraMaterial(): THREE.ShaderMaterial {
         col = mix(col, topCol, smoothstep(0.40, 0.84, vNorm));
         col = mix(col, lowerRose, smoothstep(0.14, 0.0, vNorm) * energyCrest * 0.46);
 
+        col = mix(col, col * uTint * 2.2, step(0.001, length(uTint - vec3(1.0))) * 0.65);
         float alpha = curtainPresence * rays * verticalProfile * nightVis * limbBoost * uIntensity * 0.76;
         if (alpha < 0.003) discard;
 

@@ -43,7 +43,9 @@ const SEGMENTS_PER_METEOR = 20;
 export class MeteorSystem {
   public readonly group = new THREE.Group();
   private enabled = true;
-  private spawnCooldownSec = 9.0; // Unhurried rare arrival so meteors feel like serendipitous encounters
+  private spawnCooldownSec = 9.0;
+  private tintHex: string | null = null;
+  public setTint(hex: string | null): void { this.tintHex = hex; } // Unhurried rare arrival so meteors feel like serendipitous encounters
 
   private readonly meteors: ActiveMeteor[] = [];
   private readonly lineMeshes: THREE.Line[] = [];
@@ -128,7 +130,7 @@ export class MeteorSystem {
         velocity: new THREE.Vector3(),
         trailLen: 10,
         brightness: 0.8,
-        tint: new THREE.Color('#e8f4ff'),
+        tint: new THREE.Color(this.tintHex ? '#'+this.tintHex.replace('#','') : '#e8f4ff'),
       });
     }
   }
@@ -243,7 +245,7 @@ export class MeteorSystem {
 
     // Subtle realistic meteor color temperatures (ice-white, pale cyan-emerald ionized oxygen, warm champagne gold)
     const palette = ['#eef6ff', '#d6f5ef', '#fff0d4', '#dce8ff'];
-    slot.tint.set(palette[Math.floor(Math.random() * palette.length)]);
+    slot.tint.set(this.tintHex ? '#'+this.tintHex.replace('#','') : palette[Math.floor(Math.random() * palette.length)]);
 
     if (isNearEarth) {
       // Spawn an atmospheric meteor skimming tangentially across Earth's visible curved upper atmosphere!

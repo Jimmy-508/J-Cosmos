@@ -30,6 +30,19 @@ import { TimeEngine } from './time/TimeEngine';
  *   * FPS: 'auto' (adapts smoothly between 60 FPS and rock-steady 30 FPS by actual load!)
  *   * Orbits: OFF, Labels: OFF, Audio: OFF, Meteors: ON
  */
+export interface EmbedOptions {
+  level: number;
+  auroraHex: string | null;
+  onScene?: (title: string, settled: boolean) => void;
+}
+const LEVEL_SHOTS: Record<number,string[]> = {
+  1:['earth-night-cities'],
+  2:['earth-night-cities','earth-orbital-sunrise'],
+  3:['earth-night-cities','earth-orbital-sunrise','earth-limb-glide','earth-closeup-pullback'],
+  4:['earth-night-cities','earth-orbital-sunrise','earth-limb-glide','earth-closeup-pullback','earth-aurora-dawn','earth-polar-aurora'],
+  5:['earth-night-cities','earth-orbital-sunrise','earth-limb-glide','earth-closeup-pullback','earth-aurora-dawn','earth-polar-aurora','moon-earthrise'],
+  6:['earth-night-cities','earth-orbital-sunrise','earth-limb-glide','earth-closeup-pullback','earth-aurora-dawn','earth-polar-aurora','moon-earthrise','saturn-backlit-rings','saturn-ring-skim','jupiter-from-moon','mars-twilight-horizon','mercury-venus-crescent','ice-giants-solitude'],
+};
 export class ScreenSaverEngine {
   private readonly timeEngine = new TimeEngine();
   private readonly renderer: THREE.WebGLRenderer;
@@ -73,10 +86,19 @@ export class ScreenSaverEngine {
   private readonly _rotAxis = new THREE.Vector3();
   private readonly _rotDeltaQ = new THREE.Quaternion();
 
+  private embedOpts: EmbedOptions | null = null;
+  private paused = false;
+  private interactive = false;
+  private zoom = 1; private panX = 0; private panY = 0;
+  public setPaused(v:boolean){this.paused=v;}
+  public setInteractive(v:boolean){this.interactive=v; if(!v){this.zoom=1;this.panX=0;this.panY=0;} this.handleResize();}
+  public resetView(){this.zoom=1;this.panX=0;this.panY=0;}
   constructor(
     private readonly container: HTMLElement,
     private readonly onBackdropLuminance: (lum: number) => void,
+    embedOpts?: EmbedOptions,
   ) {
+    this.embedOpts = embedOpts ?? null;
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
     const aspect = width / height;
@@ -113,7 +135,12 @@ export class ScreenSaverEngine {
     this.lensFlare = new SolarLensFlare();
     this.scene.add(this.solarSystem.root);
     this.solarSystem.setOrbitsVisible(false);
-    this.solarSystem.setMeteorsVisible(true);
+    this.solarSystem.setMeteorsVisible(!this.embedOpts || this.embedOpts.level >= 8);
+    if (this.embedOpts) {
+      const lv = Math.max(1, Math.min(10, this.embedOpts.level));
+      if (lv < 7) this.director.setAllowedShotIds(LEVEL_SHOTS[Math.min(6,lv)]);
+      this.solarSystem.setEmbedTint(this.embedOpts.auroraHex, lv < 4 ? 0 : lv === 4 || lv === 5 ? 0.45 : lv >= 8 ? 1.25 : 1);
+    }
 
     const initialSnap = this.timeEngine.getSnapshot();
     this.simDate.setTime(initialSnap.simEpochMs);
@@ -130,7 +157,7 @@ export class ScreenSaverEngine {
       y: earthPos.y + this.latestFrame.earth.worldRadius * 0.5,
       z: earthPos.z + this.latestFrame.earth.worldRadius * 2.5,
     };
-    this.director.start(initCam, earthPos, 'earth', 'earth-orbital-sunrise', true, 38, { x: 0, y: 1, z: 0 });
+    this.director.start(initCam, earthPos, 'earth', this.embedOpts && this.embedOpts.level < 2 ? 'earth-night-cities' : 'earth-orbital-sunrise', true, 38, { x: 0, y: 1, z: 0 });
 
     try {
       this.renderer.compile(this.scene, this.camera);
@@ -156,12 +183,25 @@ export class ScreenSaverEngine {
       }),
     };
 
+    if (this.embedOpts) this.attachGestures();
     this.startLoop();
+  }
+  private attachGestures(): void {
+    const el = this.renderer.domElement;
+    el.style.touchAction = 'pan-y';
+    let lastX=0,lastY=0,dragging=false,pinchDist=0;
+    el.addEventListener('pointerdown',e=>{if(!this.interactive)return;dragging=true;lastX=e.clientX;lastY=e.clientY;});
+    el.addEventListener('pointermove',e=>{if(!this.interactive||!dragging)return;this.panX+=(e.clientX-lastX)/Math.max(1,el.clientWidth);this.panY+=(e.clientY-lastY)/Math.max(1,el.clientHeight);lastX=e.clientX;lastY=e.clientY;});
+    el.addEventListener('pointerup',()=>{dragging=false;});
+    el.addEventListener('wheel',e=>{if(!this.interactive)return;e.preventDefault();this.zoom=Math.max(0.5,Math.min(3,this.zoom*(e.deltaY<0?1.08:0.92)));},{passive:false});
+    el.addEventListener('touchmove',e=>{if(!this.interactive||e.touches.length!==2)return;e.preventDefault();const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);if(pinchDist>0)this.zoom=Math.max(0.5,Math.min(3,this.zoom*d/pinchDist));pinchDist=d;},{passive:false});
+    el.addEventListener('touchend',()=>{pinchDist=0;});
+    el.addEventListener('dblclick',()=>{if(this.interactive)this.resetView();});
   }
 
   private applyActiveQualityProfile(focusBody: BodyId | null): void {
     const profile = this.qualityManager.getProfile();
-    const effectiveDpr = this.qualityManager.getEffectivePixelRatio();
+    const effectiveDpr = this.embedOpts && !this.interactive ? Math.min(1, this.qualityManager.getEffectivePixelRatio()) : this.qualityManager.getEffectivePixelRatio();
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
 
@@ -222,7 +262,8 @@ export class ScreenSaverEngine {
       if (this.disposed) return;
       this.rafId = requestAnimationFrame(tick);
 
-      if (this.isDocumentHidden || this.isContextLost) return;
+      if (this.isDocumentHidden || this.isContextLost || this.paused) return;
+      if (this.embedOpts && nowPerf - this.lastRenderPerfMs < 31) return;
 
       const effectiveFpsTarget = this.qualityManager.getEffectiveFpsTarget();
       if (effectiveFpsTarget === 30 && nowPerf - this.lastRenderPerfMs < 27.5) {
@@ -294,13 +335,24 @@ export class ScreenSaverEngine {
         this.camera.updateProjectionMatrix();
       }
 
+      if (this.embedOpts?.onScene) {
+        const info = this.director.getActiveSceneInfo();
+        const prog = this.director.getShotProgress();
+        if (info) this.embedOpts.onScene(info.titleZh, prog > 0.12 && prog < 0.92);
+      }
       const originWorld = pose.target;
       this.camera.up.set(this.currentUp.x, this.currentUp.y, this.currentUp.z);
       this.camera.position.set(
-        pose.cam.x - originWorld.x,
-        pose.cam.y - originWorld.y,
-        pose.cam.z - originWorld.z,
+        (pose.cam.x - originWorld.x) / this.zoom,
+        (pose.cam.y - originWorld.y) / this.zoom,
+        (pose.cam.z - originWorld.z) / this.zoom,
       );
+      if (this.panX || this.panY) {
+        const dist = this.camera.position.length();
+        const right = new THREE.Vector3().crossVectors(this.camera.up, this.camera.position).normalize();
+        const upv = new THREE.Vector3().crossVectors(this.camera.position, right).normalize();
+        this.camera.position.addScaledVector(right, -this.panX * dist).addScaledVector(upv, this.panY * dist);
+      }
       this.camera.lookAt(0, 0, 0);
       this.camera.updateMatrixWorld();
 

@@ -1085,6 +1085,8 @@ export class CinematicDirector {
   private earthShotCounter = 0;
   private overviewShotCounter = 0;
   private totalShotCounter = 0;
+  private allowedShotIds: Set<string> | null = null;
+  public setAllowedShotIds(ids: string[] | null): void { this.allowedShotIds = ids ? new Set(ids) : null; }
 
   private transitionElapsed = 0;
   private transitionDuration = 5.5;
@@ -1279,6 +1281,14 @@ export class CinematicDirector {
   }
 
   private pickNextShotIndex(): number {
+    if (this.allowedShotIds) {
+      const allowed = CINEMATIC_SHOTS.map((sh,i)=>i).filter(i=>this.allowedShotIds!.has(CINEMATIC_SHOTS[i].id) && i!==this.currentShotIndex);
+      if (allowed.length) {
+        const fresh = allowed.filter(i=>!this.recentHistory.slice(-2).includes(i));
+        const pool = fresh.length?fresh:allowed;
+        return pool[Math.floor(Math.random()*pool.length)];
+      }
+    }
     // Target ~50% Earth & LEO / ~40% Planets & Moons / ~10% Solar System Overview
     const earthRatio = this.totalShotCounter > 0 ? this.earthShotCounter / this.totalShotCounter : 0.5;
     const overviewRatio = this.totalShotCounter > 0 ? this.overviewShotCounter / this.totalShotCounter : 0.0;

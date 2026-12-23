@@ -624,6 +624,15 @@ export class SolarSystem {
     return this.orbitGroup.visible;
   }
 
+  public setEmbedTint(hex: string | null, auroraScale: number): void {
+    if (hex && this.earthAuroraMat?.uniforms?.uTint) {
+      (this.earthAuroraMat.uniforms.uTint.value as THREE.Color).set('#'+hex.replace('#',''));
+    }
+    if (this.earthAuroraMat?.uniforms?.uIntensity) {
+      this.earthAuroraMat.uniforms.uIntensity.value = 1.08 * auroraScale;
+    }
+    this.meteors.setTint(hex);
+  }
   public setMeteorsVisible(visible: boolean): void {
     this.meteors.setEnabled(visible);
   }

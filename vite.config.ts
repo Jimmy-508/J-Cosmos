@@ -119,7 +119,9 @@ export default defineConfig({
       input:
         TARGET === 'screensaver'
           ? path.resolve('screensaver.html')
-          : path.resolve('index.html'),
+          : TARGET === 'web'
+            ? { main: path.resolve('index.html'), embed: path.resolve('embed.html') }
+            : path.resolve('index.html'),
       output: {
         manualChunks: {
           three: ['three'],
