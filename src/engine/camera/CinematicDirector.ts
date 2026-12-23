@@ -1154,7 +1154,9 @@ export class CinematicDirector {
     this.shotElapsed = 0;
     this.shotSeed = Math.random();
 
-    if (forcedShotId) {
+    if (!forcedShotId && this.allowedShotIds) {
+      this.currentShotIndex = this.pickNextShotIndex();
+    } else if (forcedShotId) {
       const idx = CINEMATIC_SHOTS.findIndex((s) => s.id === forcedShotId);
       this.currentShotIndex = idx >= 0 ? idx : 0;
     } else {

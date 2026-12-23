@@ -211,7 +211,7 @@ export class CosmosEngine {
       this.cameraController.setInputEnabled(false);
       this.renderer.domElement.style.touchAction = 'pan-y';
       this.renderer.domElement.style.pointerEvents = 'none';
-      this.cameraController.enterAutoRoam(lv < 2 ? 'earth-night-cities' : 'earth-orbital-sunrise', true);
+      this.cameraController.enterAutoRoam(undefined, true);
       this.solarSystem.setOrbitsVisible(false);
     }
 
