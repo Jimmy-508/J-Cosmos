@@ -85,6 +85,9 @@ export class CameraController {
 
   private domElement: HTMLElement;
   private initialized = false;
+  private inputEnabled = true;
+  public setInputEnabled(v: boolean): void { this.inputEnabled = v; if (!v) { this.activePointers.clear(); this.isDragging = false; this.isPanning = false; } }
+  public getTargetRadius(): number { return this.targetRadius; }
 
   constructor(
     domElement: HTMLElement,
@@ -693,6 +696,7 @@ export class CameraController {
   };
 
   private handlePointerDown = (e: PointerEvent) => {
+    if (!this.inputEnabled) return;
     if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1 && e.button !== 2) return;
     try {
       this.domElement.setPointerCapture?.(e.pointerId);
@@ -722,7 +726,7 @@ export class CameraController {
   };
 
   private handlePointerMove = (e: PointerEvent) => {
-    if (!this.activePointers.has(e.pointerId)) return;
+    if (!this.inputEnabled || !this.activePointers.has(e.pointerId)) return;
     this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     // Two-finger touch: simultaneous pinch-zoom + two-finger screen panning!
@@ -790,6 +794,7 @@ export class CameraController {
   };
 
   private handlePointerUp = (e: PointerEvent) => {
+    if (!this.inputEnabled) return;
     // If another mouse button is still held (e.g., releasing right button while holding left after dual-button pan),
     // stay in drag cleanly without triggering a click or jump!
     if (e.pointerType === 'mouse' && e.buttons !== 0) {
@@ -839,6 +844,7 @@ export class CameraController {
   };
 
   private handleWheel = (e: WheelEvent) => {
+    if (!this.inputEnabled) return;
     e.preventDefault();
     this.onUserTakeover?.();
     if (this.mode === 'transition') {

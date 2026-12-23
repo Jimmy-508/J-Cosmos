@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ScreenSaverEngine } from './engine/ScreenSaverEngine';
+import { CosmosEngine } from './engine/CosmosEngine';
+import type { AppSettings } from './types/cosmos';
 
 const STARS = Array.from({length:110},(_,i)=>{const r=(n:number)=>{const x=Math.sin(i*127.1+n*311.7)*43758.5453;return x-Math.floor(x)};return{x:r(1)*100,y:r(2)*82,r:.8+r(3)*1.5,o:.25+r(4)*.65,d:2.6+r(5)*4.5,delay:r(6)*5}});
 
 export const EmbedApp: React.FC = () => {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const engineRef = useRef<ScreenSaverEngine | null>(null);
+  const engineRef = useRef<CosmosEngine | null>(null);
   const [label, setLabel] = useState('');
   const [settled, setSettled] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -19,7 +20,21 @@ export const EmbedApp: React.FC = () => {
     const aurora = params.get('aurora');
     const host = hostRef.current;
     if (!host) return;
-    const engine = new ScreenSaverEngine(host, () => undefined, {
+    const settings: AppSettings = {
+      scaleMode: 'viewing', quality: 'ultra', fpsLimit: 30,
+      showLabels: false, showOrbits: true, showMeteors: level >= 8, showPerfOverlay: false,
+      clock: { enabled: false, format24h: true, showSeconds: false, position: 'top-right', size: 'md', colorPreset: 'champagne', opacity: 0.92, antiBurnIn: true },
+      audio: { enabled: false, volume: 0 },
+      autoRoam: { enabled: true, idleSeconds: 8 },
+    };
+    const engine = new CosmosEngine(host, settings, {
+      onTimeUpdate: () => undefined,
+      onFocusChange: () => undefined,
+      onTelemetryUpdate: () => undefined,
+      onStatsUpdate: () => undefined,
+      onIdleStateChange: () => undefined,
+      onLabelsUpdate: () => undefined,
+    }, {
       level,
       auroraHex: aurora && /^[0-9a-fA-F]{6}$/.test(aurora) ? aurora : null,
       onScene: (title, isSettled) => {
@@ -40,10 +55,10 @@ export const EmbedApp: React.FC = () => {
       if (type === 'sunrise-fullscreen') {
         const value = Boolean(event.data.value);
         setFullscreen(value);
-        engine.setInteractive(value);
+        engine.setEmbedInteractive(value);
         if (value) wake();
-      } else if (type === 'pause') engine.setPaused(true);
-      else if (type === 'resume') engine.setPaused(false);
+      } else if (type === 'pause') engine.setEmbedPaused(true);
+      else if (type === 'resume') engine.setEmbedPaused(false);
     }
     window.addEventListener('message', onMessage);
     window.addEventListener('pointerdown', wake);

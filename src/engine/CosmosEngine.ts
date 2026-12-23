@@ -30,6 +30,27 @@ import { SolarLensFlare } from './scene/SolarLensFlare';
 import { SolarSystem } from './scene/SolarSystem';
 import { TimeEngine } from './time/TimeEngine';
 
+export interface CosmosEmbedOptions {
+  level: number;
+  auroraHex: string | null;
+  onScene?: (title: string, settled: boolean) => void;
+}
+const EMBED_LEVEL_SHOTS: Record<number, string[]> = {
+  1: ['earth-night-cities'],
+  2: ['earth-night-cities', 'earth-orbital-sunrise'],
+  3: ['earth-night-cities', 'earth-orbital-sunrise', 'earth-limb-glide', 'earth-closeup-pullback'],
+  4: ['earth-night-cities', 'earth-orbital-sunrise', 'earth-limb-glide', 'earth-closeup-pullback', 'earth-aurora-dawn', 'earth-polar-aurora'],
+  5: ['earth-night-cities', 'earth-orbital-sunrise', 'earth-limb-glide', 'earth-closeup-pullback', 'earth-aurora-dawn', 'earth-polar-aurora', 'moon-earthrise'],
+  6: ['earth-night-cities', 'earth-orbital-sunrise', 'earth-limb-glide', 'earth-closeup-pullback', 'earth-aurora-dawn', 'earth-polar-aurora', 'moon-earthrise', 'saturn-backlit-rings', 'saturn-ring-skim', 'jupiter-from-moon', 'mars-twilight-horizon', 'mercury-venus-crescent', 'ice-giants-solitude'],
+};
+const EMBED_LABELS: Record<string, string> = {
+  'earth-orbital-sunrise': '・日出', 'earth-aurora-dawn': '・極光', 'earth-polar-aurora': '・極光',
+  'earth-limb-glide': '・地球', 'earth-night-cities': '・地球', 'earth-closeup-pullback': '・地球',
+  'moon-earthrise': '・月球', 'saturn-backlit-rings': '・土星', 'saturn-ring-skim': '・土星',
+  'jupiter-from-moon': '・木星', 'mars-twilight-horizon': '・火星', 'mercury-venus-crescent': '・金星',
+  'ice-giants-solitude': '・海王星', 'sun-coronal-majesty': '・太陽', 'solar-cosmos-vista': '・太陽系',
+};
+
 export interface EngineCallbacks {
   onTimeUpdate: (snapshot: TimeSnapshot) => void;
   onFocusChange: (bodyId: BodyId | null) => void;
@@ -60,6 +81,21 @@ export class CosmosEngine {
   private readonly audio = new AmbientAudio();
 
   private settings: AppSettings;
+  private readonly embedOpts: CosmosEmbedOptions | null;
+  private embedInteractive = false;
+  private embedPaused = false;
+  private embedLevel(): number { return this.embedOpts ? Math.max(1, Math.min(10, this.embedOpts.level)) : 0; }
+  private bodyUnlocked(id: BodyId): boolean { const lv = this.embedLevel(); if (!this.embedOpts) return true; if (id === 'earth') return lv >= 1; if (id === 'moon') return lv >= 5; if (id === 'sun') return lv >= 7; return lv >= 6; }
+  public setEmbedPaused(v: boolean): void { this.embedPaused = v; }
+  public setEmbedInteractive(v: boolean): void {
+    this.embedInteractive = v;
+    this.cameraController.setInputEnabled(v);
+    this.renderer.domElement.style.touchAction = v ? 'none' : 'pan-y';
+    this.renderer.domElement.style.pointerEvents = v ? 'auto' : 'none';
+    if (v) { this.idleDetector.notifyActivity(); }
+    else { this.cameraController.enterAutoRoam(); this.solarSystem.setOrbitsVisible(false); this.idleDetector.enterIdleSilently(true); this.callbacks.onIdleStateChange(true); }
+    this.applyActiveQualityProfile();
+  }
   private resolvedQuality: ResolvedQuality = 'balanced';
   private useComposer = true;
   private isContextLost = false;
@@ -100,7 +136,9 @@ export class CosmosEngine {
     private readonly container: HTMLElement,
     initialSettings: AppSettings,
     private readonly callbacks: EngineCallbacks,
+    embedOpts?: CosmosEmbedOptions,
   ) {
+    this.embedOpts = embedOpts ?? null;
     this.settings = structuredClone(initialSettings);
 
     const width = Math.max(1, container.clientWidth);
@@ -165,6 +203,17 @@ export class CosmosEngine {
     });
     this.cameraController.setViewportAspect(aspect);
     this.cameraController.initializeAtEarth(this.latestFrame);
+    if (this.embedOpts) {
+      const lv = this.embedLevel();
+      if (lv < 7) this.cameraController.roamDirector.setAllowedShotIds(EMBED_LEVEL_SHOTS[Math.min(6, lv)]);
+      this.solarSystem.setMeteorsVisible(lv >= 8);
+      this.solarSystem.setEmbedTint(this.embedOpts.auroraHex, lv < 4 ? 0 : lv === 4 || lv === 5 ? 0.45 : lv >= 8 ? 1.25 : 1);
+      this.cameraController.setInputEnabled(false);
+      this.renderer.domElement.style.touchAction = 'pan-y';
+      this.renderer.domElement.style.pointerEvents = 'none';
+      this.cameraController.enterAutoRoam(lv < 2 ? 'earth-night-cities' : 'earth-orbital-sunrise', true);
+      this.solarSystem.setOrbitsVisible(false);
+    }
 
     // Optional QA scene query parameter for verifying exact sunrise, aurora & aurora-dawn scenes
     const sceneParam = new URLSearchParams(window.location.search).get('scene');
@@ -240,6 +289,13 @@ export class CosmosEngine {
           this.callbacks.onIdleStateChange(true);
         },
         onActive: () => {
+          if (this.embedOpts && !this.embedInteractive) {
+            this.cameraController.enterAutoRoam();
+            this.solarSystem.setOrbitsVisible(false);
+            this.idleDetector.enterIdleSilently(true);
+            this.callbacks.onIdleStateChange(true);
+            return;
+          }
           const willMorphToAstro = this.settings.scaleMode === 'astronomical' && this.astroScaleBlend < 0.99;
           this.cameraController.exitAutoRoamSeamlessly(this.latestFrame, willMorphToAstro);
           this.solarSystem.setOrbitsVisible(this.settings.showOrbits);
@@ -251,6 +307,7 @@ export class CosmosEngine {
       this.settings.autoRoam.enabled,
     );
 
+    if (this.embedOpts) { this.idleDetector.enterIdleSilently(true); this.callbacks.onIdleStateChange(true); }
     this.qualityManager = new AdaptiveQualityManager(this.settings.quality, this.settings.fpsLimit);
     this.applyActiveQualityProfile();
     this.audio.configure(this.settings.audio.enabled, this.settings.audio.volume);
@@ -463,7 +520,7 @@ export class CosmosEngine {
     const hits = this.raycaster.intersectObjects(this.solarSystem.hitMeshes, false);
     if (hits.length > 0) {
       const id = hits[0].object.userData.bodyId as BodyId | undefined;
-      if (id && id !== this.cameraController.getFocusBody()) {
+      if (id && this.bodyUnlocked(id) && id !== this.cameraController.getFocusBody()) {
         this.flyToBody(id);
       }
     }
@@ -498,7 +555,7 @@ export class CosmosEngine {
   private applyActiveQualityProfile(): void {
     const profile = this.qualityManager.getProfile();
     this.resolvedQuality = profile.tier;
-    const effectiveDpr = this.qualityManager.getEffectivePixelRatio();
+    const effectiveDpr = this.embedOpts && !this.embedInteractive ? Math.min(2, window.devicePixelRatio || 1) : this.qualityManager.getEffectivePixelRatio();
 
     this.renderer.setPixelRatio(effectiveDpr);
     const w = Math.max(1, this.container.clientWidth);
@@ -565,7 +622,7 @@ export class CosmosEngine {
       this.rafId = requestAnimationFrame(tick);
 
       // Pause GPU/CPU load completely while tab is hidden or WebGL context is lost
-      if (this.isDocumentHidden || this.isContextLost) return;
+      if (this.isDocumentHidden || this.isContextLost || this.embedPaused) return;
 
       // Vsync-aligned Frame Pacing:
       // At 30 FPS target, gate at 27.5ms (midway between 1 vsync 16.7ms and 2 vsyncs 33.3ms)
@@ -657,6 +714,9 @@ export class CosmosEngine {
         this.cameraController.rescaleForContinuousScaleMorph(prevFrame, this.latestFrame);
       }
 
+      if (this.embedOpts && this.embedInteractive && this.embedLevel() >= 7 && this.cameraController.getMode() === 'free' && this.cameraController.getFocusBody() && this.cameraController.getTargetRadius() > 85) {
+        this.flyToOverview();
+      }
       this.cameraController.update(dt, this.latestFrame, this.camera, activeScaleMode);
       // CRITICAL: Synchronize camera world/inverse matrices IMMEDIATELY so SolarSystem occlusion
       // and SolarLensFlare screen-space projection share identical same-frame matrices (zero 1-frame lag!).
@@ -739,6 +799,18 @@ export class CosmosEngine {
       if (nowPerf - this.lastUiSyncMs >= uiSyncIntervalMs) {
         this.lastUiSyncMs = nowPerf;
         this.callbacks.onTimeUpdate(timeSnap);
+        if (this.embedOpts?.onScene) {
+          const mode = this.cameraController.getMode();
+          if (mode === 'roam') {
+            const info = this.cameraController.roamDirector.getActiveSceneInfo();
+            const prog = this.cameraController.roamDirector.getShotProgress();
+            if (info) this.embedOpts.onScene(EMBED_LABELS[info.id] ?? '・地球', prog > 0.12 && prog < 0.92);
+          } else if (mode === 'transition') this.embedOpts.onScene('', false);
+          else {
+            const f = this.cameraController.getFocusBody();
+            this.embedOpts.onScene(f ? '・' + BODIES[f].nameZh : '・太陽系', true);
+          }
+        }
 
         const profile = this.qualityManager.getProfile();
         if (focus !== this.lastReportedFocus) {
