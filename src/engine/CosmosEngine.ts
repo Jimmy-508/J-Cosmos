@@ -804,7 +804,7 @@ export class CosmosEngine {
           if (mode === 'roam') {
             const info = this.cameraController.roamDirector.getActiveSceneInfo();
             const prog = this.cameraController.roamDirector.getShotProgress();
-            if (info) this.embedOpts.onScene(EMBED_LABELS[info.id] ?? '・地球', prog > 0.12 && prog < 0.92);
+            if (info) this.embedOpts.onScene(EMBED_LABELS[info.id] ?? '・地球', prog > 0.25 && prog < 0.85);
           } else if (mode === 'transition') this.embedOpts.onScene('', false);
           else {
             const f = this.cameraController.getFocusBody();

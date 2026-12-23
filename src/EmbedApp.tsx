@@ -9,6 +9,7 @@ export const EmbedApp: React.FC = () => {
   const engineRef = useRef<CosmosEngine | null>(null);
   const [label, setLabel] = useState('');
   const [settled, setSettled] = useState(false);
+  const [labelVisible, setLabelVisible] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [chromeVisible, setChromeVisible] = useState(false);
   const [curtain, setCurtain] = useState(true);
@@ -74,13 +75,19 @@ export const EmbedApp: React.FC = () => {
     };
   }, []);
 
+  useEffect(() => {
+    if (!settled || !label) { setLabelVisible(false); return; }
+    const t = window.setTimeout(() => setLabelVisible(true), 700);
+    return () => window.clearTimeout(t);
+  }, [settled, label]);
+
   return (
     <div style={{ position: 'fixed', inset: 0, background: '#020309', overflow: 'hidden' }}>
       <div ref={hostRef} style={{ position: 'absolute', inset: 0 }} />
       <div aria-hidden style={{
-        position:'absolute', left:'50%', bottom:26, transform:`translateX(-50%) translateY(${settled?0:6}px)`,
+        position:'absolute', left:'50%', bottom:26, transform:`translateX(-50%) translateY(${labelVisible?0:6}px)`,
         display:'flex', flexDirection:'column', alignItems:'center', gap:9,
-        opacity: settled && !curtain ? 1 : 0, transition:'opacity 1s ease, transform 1s ease', pointerEvents:'none',
+        opacity: labelVisible && !curtain ? 1 : 0, transition:'opacity 1s ease, transform 1s ease', pointerEvents:'none',
       }}>
         <span style={{width:4,height:4,borderRadius:999,background:'#f3e2b8',boxShadow:'0 0 10px 2px rgba(243,210,150,.75), 0 0 26px 6px rgba(243,210,150,.28)'}}/>
         <span style={{
