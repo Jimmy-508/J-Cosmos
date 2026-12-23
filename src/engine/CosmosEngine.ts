@@ -38,13 +38,13 @@ export interface CosmosEmbedOptions {
 const EMBED_LEVEL_SHOTS: Record<number, string[]> = {
   1: ['earth-night-cities'],
   2: ['earth-night-cities', 'earth-orbital-sunrise'],
-  3: ['earth-night-cities', 'earth-orbital-sunrise', 'earth-limb-glide', 'earth-closeup-pullback'],
-  4: ['earth-night-cities', 'earth-orbital-sunrise', 'earth-limb-glide', 'earth-closeup-pullback', 'earth-aurora-dawn', 'earth-polar-aurora'],
-  5: ['earth-night-cities', 'earth-orbital-sunrise', 'earth-limb-glide', 'earth-closeup-pullback', 'earth-aurora-dawn', 'earth-polar-aurora', 'moon-earthrise'],
-  6: ['earth-night-cities', 'earth-orbital-sunrise', 'earth-limb-glide', 'earth-closeup-pullback', 'earth-aurora-dawn', 'earth-polar-aurora', 'moon-earthrise', 'saturn-backlit-rings', 'saturn-ring-skim', 'jupiter-from-moon', 'mars-twilight-horizon', 'mercury-venus-crescent', 'ice-giants-solitude'],
+  3: ['earth-night-cities', 'earth-orbital-sunrise', 'earth-orbital-sunset', 'earth-limb-glide', 'earth-closeup-pullback'],
+  4: ['earth-night-cities', 'earth-orbital-sunrise', 'earth-orbital-sunset', 'earth-limb-glide', 'earth-closeup-pullback', 'earth-aurora-dawn', 'earth-polar-aurora'],
+  5: ['earth-night-cities', 'earth-orbital-sunrise', 'earth-orbital-sunset', 'earth-limb-glide', 'earth-closeup-pullback', 'earth-aurora-dawn', 'earth-polar-aurora', 'moon-earthrise'],
+  6: ['earth-night-cities', 'earth-orbital-sunrise', 'earth-orbital-sunset', 'earth-limb-glide', 'earth-closeup-pullback', 'earth-aurora-dawn', 'earth-polar-aurora', 'moon-earthrise', 'saturn-backlit-rings', 'saturn-ring-skim', 'jupiter-from-moon', 'mars-twilight-horizon', 'mercury-venus-crescent', 'ice-giants-solitude'],
 };
 const EMBED_LABELS: Record<string, string> = {
-  'earth-orbital-sunrise': '・日出', 'earth-aurora-dawn': '・極光', 'earth-polar-aurora': '・極光',
+  'earth-orbital-sunrise': '・日出', 'earth-orbital-sunset': '・日落', 'earth-aurora-dawn': '・極光', 'earth-polar-aurora': '・極光',
   'earth-limb-glide': '・地球', 'earth-night-cities': '・地球', 'earth-closeup-pullback': '・地球',
   'moon-earthrise': '・月球', 'saturn-backlit-rings': '・土星', 'saturn-ring-skim': '・土星',
   'jupiter-from-moon': '・木星', 'mars-twilight-horizon': '・火星', 'mercury-venus-crescent': '・金星',

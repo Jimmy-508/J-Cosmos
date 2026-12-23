@@ -299,6 +299,98 @@ export function evaluateEarthSunrisePose(
   return { cam, target, fov };
 }
 
+
+// =========================================================================
+// 1B. CINEMATIC EARTH LIMB SUNSET (日落邊緣 — 演出式, 西側晨昏線)
+// =========================================================================
+/**
+ * Staged orbital sunset: camera repositions to the WESTERN terminator limb
+ * (opposite side from the sunrise shot — a different place, not sunrise reversed).
+ * The Sun sinks below the curved horizon through an orange-red Mie glow,
+ * then the camera drifts nightward and pulls back as city lights emerge,
+ * handing off naturally to night-cities / aurora shots. Real-time astronomy
+ * and Sun position are untouched — pure geometric camera trajectory.
+ */
+export function evaluateEarthSunsetPose(
+  frame: EphemerisFrame,
+  u: number,
+  aspect: number,
+): CinematicPose {
+  const b = bodySunBasis(frame, 'earth');
+  const isPortrait = aspect < 0.85;
+  const isWide = aspect > 1.78;
+  const fov = isPortrait ? 47 : isWide ? 36 : 38;
+
+  // Start a touch closer for the sinking disk, then pull back into the night
+  const settleIn = smootherstep01(u / 0.30);
+  const pullBack = smootherstep01((u - 0.62) / 0.38);
+  const baseDist = isPortrait
+    ? 2.52 - 0.22 * settleIn + 0.34 * pullBack
+    : 2.26 - 0.22 * settleIn + 0.36 * pullBack;
+
+  const phiLimb = Math.asin(Math.min(0.92, 1.0 / baseDist));
+  const distEarthSun = Math.max(10, len(sub(frame.sun.worldPos, frame.earth.worldPos)));
+  const sunParallax = Math.atan((baseDist * b.r * Math.sin(phiLimb)) / distEarthSun);
+
+  // 5-Stage Dusk Descent Arc (relative to Earth's exact geometric limb):
+  //   0.00 -> 0.22: Golden hour, full disk above limb (+0.062 -> +0.034)
+  //   0.22 -> 0.44: Disk kisses the limb, orange-red band ignites (+0.034 -> +0.004)
+  //   0.44 -> 0.62: Last light, diamond sinks below horizon (+0.004 -> -0.026)
+  //   0.62 -> 0.82: Afterglow arc fades, city lights emerge (-0.026 -> -0.072)
+  //   0.82 -> 1.00: Deep twilight, night hemisphere takes over (-0.072 -> -0.112)
+  let limbOffset: number;
+  if (u < 0.22) {
+    limbOffset = lerp(0.062, 0.034, smootherstep01(u / 0.22));
+  } else if (u < 0.44) {
+    const p = (u - 0.22) / 0.22;
+    limbOffset = lerp(0.034, 0.004, 0.35 * p + 0.65 * smootherstep01(p));
+  } else if (u < 0.62) {
+    const p = (u - 0.44) / 0.18;
+    limbOffset = lerp(0.004, -0.026, 0.35 * p + 0.65 * smootherstep01(p));
+  } else if (u < 0.82) {
+    limbOffset = lerp(-0.026, -0.072, smootherstep01((u - 0.62) / 0.20));
+  } else {
+    limbOffset = lerp(-0.072, -0.112, smootherstep01((u - 0.82) / 0.18));
+  }
+
+  // WESTERN limb: mirror lateral axis vs sunrise, tilt the other way so the
+  // darkening Earth mass sweeps the lower-right and the Sun sets center-left.
+  const orbitTilt = isPortrait ? -0.20 : -0.15;
+  const lateralDir = add(scale(b.right, -Math.cos(orbitTilt)), scale(b.up, Math.sin(orbitTilt)));
+  const gamma = Math.max(0.06, phiLimb + sunParallax + limbOffset);
+  const camDir = add(scale(b.sunDir, -Math.cos(gamma)), scale(lateralDir, Math.sin(gamma)));
+  const cam = add(b.pos, scale(camDir, baseDist * b.r));
+
+  const toEarth = sub(b.pos, cam);
+  const dCam = len(toEarth);
+  const dirToEarth = scale(toEarth, 1 / Math.max(1e-6, dCam));
+  const dirToSun = norm(sub(frame.sun.worldPos, cam));
+  const limbOutward = norm(sub(dirToSun, scale(dirToEarth, dot(dirToSun, dirToEarth))));
+  const rRatio = Math.min(0.95, b.r / Math.max(1e-6, dCam));
+  const tangentSin = Math.sqrt(Math.max(0.01, 1 - rRatio * rRatio));
+  const limbPoint = add(
+    b.pos,
+    add(scale(dirToEarth, -b.r * rRatio), scale(limbOutward, b.r * tangentSin)),
+  );
+
+  // Focus follows the sinking contact point early, then settles onto the
+  // twilight limb itself as the afterglow dies and cities light up.
+  const duskBlend = smootherstep01((u - 0.30) / 0.55);
+  const distCamToLimb = len(sub(limbPoint, cam));
+  const sunAtLimbDist = add(cam, scale(dirToSun, distCamToLimb));
+  const contactFocus = lerpVec(sunAtLimbDist, limbPoint, 0.38 + duskBlend * 0.44);
+
+  const shiftRightFrac = isPortrait
+    ? lerp(0.08, 0.03, duskBlend)
+    : lerp(0.06, 0.01, duskBlend);
+  const shiftUpFrac = isPortrait
+    ? lerp(0.10, 0.12, duskBlend)
+    : lerp(0.02, 0.04, duskBlend);
+
+  const target = aimWithScreenOffset(cam, contactFocus, b.up, fov, aspect, shiftRightFrac, shiftUpFrac);
+  return { cam, target, fov };
+}
+
 // =========================================================================
 // 2. GRAZING TANGENTIAL SIDE-VIEW AURORA (極光低角度切線側視運鏡)
 // =========================================================================
@@ -526,6 +618,22 @@ const CINEMATIC_SHOTS: CinematicShotSpec[] = [
     portraitFov: 47,
     evaluate(frame, t, _scale, aspect) {
       return evaluateEarthSunrisePose(frame, t, aspect);
+    },
+  },
+  {
+    id: 'earth-orbital-sunset',
+    titleZh: '地球日落邊緣',
+    subtitleZh: '西側晨昏線 · 橘紅餘暉沉入夜色、城市燈亮起',
+    focusBody: 'earth',
+    category: 'earth',
+    isEarthHero: true,
+    isIntimateCloseup: true,
+    durationSec: 48,
+    transitionSec: 5.8,
+    desktopFov: 38,
+    portraitFov: 47,
+    evaluate(frame, t, _scale, aspect) {
+      return evaluateEarthSunsetPose(frame, t, aspect);
     },
   },
   {
@@ -1232,7 +1340,7 @@ export class CinematicDirector {
 
     const t = Math.min(1, this.shotElapsed / shot.durationSec);
     const easedT =
-      shot.id === 'earth-orbital-sunrise' || shot.id === 'earth-aurora-dawn'
+      shot.id === 'earth-orbital-sunrise' || shot.id === 'earth-orbital-sunset' || shot.id === 'earth-aurora-dawn'
         ? t
         : 0.14 * t + 0.86 * smootherstep01(t);
     const desired = shot.evaluate(frame, easedT, scaleMode, aspect, this.shotSeed);
