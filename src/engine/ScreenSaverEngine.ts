@@ -108,23 +108,23 @@ export class ScreenSaverEngine {
   private manualBody: BodyId | null = null;
   private prevBody: BodyId | null = null;
   private vistaAngle = 0.55;
-  private flight: { t0:number; dur:number; fromCam:THREE.Vector3; fromTarget:THREE.Vector3; ctrl:THREE.Vector3|null; toMode:'vista'|'body'|'roam'; toBody:BodyId|null } | null = null;
+  private flight: { t0:number; dur:number; fromCam:THREE.Vector3; fromTarget:THREE.Vector3; toMode:'vista'|'body'|'roam'; toBody:BodyId|null } | null = null;
   private lastAbsCam = new THREE.Vector3(); private lastAbsTarget = new THREE.Vector3();
   private level(){ return this.embedOpts ? Math.max(1,Math.min(10,this.embedOpts.level)) : 0; }
   private bodyUnlocked(id:BodyId){ const lv=this.level(); if(id==='earth')return lv>=1; if(id==='moon')return lv>=5; if(id==='sun')return lv>=7; return lv>=6; }
   private flyTo(toMode:'vista'|'body'|'roam', toBody:BodyId|null){
     this.yawVel=0;this.pitchVel=0;this.panVelX=0;this.panVelY=0;this.gesturing=false;this.flyback=null;
-    this.flight={ t0:performance.now(), dur:1700, fromCam:this.lastAbsCam.clone(), fromTarget:this.lastAbsTarget.clone(), ctrl:null, toMode, toBody };
+    this.flight={ t0:performance.now(), dur:0, fromCam:this.lastAbsCam.clone(), fromTarget:this.lastAbsTarget.clone(), toMode, toBody };
     this.holdRoam();
   }
-  private manualPose(aspect:number, dt:number): { cam:THREE.Vector3; target:THREE.Vector3 } {
+  private manualPose(aspect:number, dt:number, canonical=false): { cam:THREE.Vector3; target:THREE.Vector3 } {
     const f=this.latestFrame;
     if(this.manualMode==='vista' || (this.flight&&this.flight.toMode==='vista')){
       if(!this.flight) this.vistaAngle += dt*0.012;
       const sun=f.sun.worldPos;
-      const radius=(aspect<0.85?163:118)/Math.max(0.2,this.zoom);
-      const ang=this.vistaAngle+this.orbitYaw;
-      const elev=Math.max(-0.2,Math.min(1.2,0.26+this.orbitPitch));
+      const radius=(aspect<0.85?163:118)/(canonical?1:Math.max(0.2,this.zoom));
+      const ang=this.vistaAngle+(canonical?0:this.orbitYaw);
+      const elev=Math.max(-0.2,Math.min(1.2,0.26+(canonical?0:this.orbitPitch)));
       return { cam:new THREE.Vector3(sun.x+Math.cos(ang)*Math.cos(elev)*radius, sun.y+Math.sin(elev)*radius, sun.z+Math.sin(ang)*Math.cos(elev)*radius),
                target:new THREE.Vector3(sun.x,sun.y,sun.z) };
     }
@@ -132,9 +132,9 @@ export class ScreenSaverEngine {
     const b=f[id]; const sun=f.sun.worldPos;
     const dir=new THREE.Vector3(b.worldPos.x-sun.x,0,b.worldPos.z-sun.z);
     if(dir.lengthSq()<1e-6) dir.set(1,0,0); dir.normalize();
-    const baseAng=Math.atan2(dir.z,dir.x)+this.orbitYaw;
-    const dist=b.worldRadius*(id==='saturn'?7:id==='sun'?4.5:4.6)/Math.max(0.2,this.zoom);
-    const elev=Math.max(-1.2,Math.min(1.2,0.32+this.orbitPitch));
+    const baseAng=Math.atan2(dir.z,dir.x)+(canonical?0:this.orbitYaw);
+    const dist=b.worldRadius*(id==='saturn'?7:id==='sun'?4.5:4.6)/(canonical?1:Math.max(0.2,this.zoom));
+    const elev=Math.max(-1.2,Math.min(1.2,0.32+(canonical?0:this.orbitPitch)));
     return { cam:new THREE.Vector3(b.worldPos.x+Math.cos(baseAng)*Math.cos(elev)*dist, b.worldPos.y+Math.sin(elev)*dist, b.worldPos.z+Math.sin(baseAng)*Math.cos(elev)*dist),
              target:new THREE.Vector3(b.worldPos.x,b.worldPos.y,b.worldPos.z) };
   }
@@ -147,7 +147,7 @@ export class ScreenSaverEngine {
     const dist = Math.abs(Math.log(Math.max(0.05,this.zoom))) + Math.hypot(this.panX,this.panY)*1.6 + Math.hypot(this.orbitYaw,this.orbitPitch)*0.55;
     if (dist < 0.03) { this.resetView(); return; }
     this.yawVel=0; this.pitchVel=0; this.panVelX=0; this.panVelY=0; this.gesturing=false;
-    this.flyback = { t0: performance.now(), dur: 900 + Math.min(600, dist*260), zoom:this.zoom, panX:this.panX, panY:this.panY, yaw:this.orbitYaw, pitch:this.orbitPitch, intensity: Math.max(0.18, Math.min(1, dist/1.5)) };
+    this.flyback = { t0: performance.now(), dur: 2600 + Math.min(1000, dist*500), zoom:this.zoom, panX:this.panX, panY:this.panY, yaw:this.orbitYaw, pitch:this.orbitPitch, intensity: Math.max(0.18, Math.min(1, dist/1.5)) };
     this.holdRoam();
   }
   private applyZoomFactor(f:number){
@@ -263,7 +263,7 @@ export class ScreenSaverEngine {
   }
   private doubleTapReset(){
     if(this.manualMode==='body' && this.level()>=7){ this.flyTo('vista',null); return; }
-    if(this.manualMode==='vista'){ this.manualMode='roam'; this.manualBody=null; this.solarSystem.setOrbitsVisible(false); this.flybackReset(); return; }
+    if(this.manualMode==='vista'){ this.flyTo('roam',null); return; }
     this.flybackReset();
   }
   private attachGestures(): void {
@@ -415,7 +415,7 @@ export class ScreenSaverEngine {
         Math.abs(clampedDt - this.smoothedDt) > 0.045
           ? clampedDt
           : this.smoothedDt * 0.35 + clampedDt * 0.65;
-      const dt = this.smoothedDt;
+      const dt = this.embedOpts ? clampedDt : this.smoothedDt;
       this.lastFramePerfMs = nowPerf;
       this.lastRenderPerfMs = nowPerf;
 
@@ -467,8 +467,8 @@ export class ScreenSaverEngine {
         this.panX=fb.panX*(1-e); this.panY=fb.panY*(1-e);
         this.orbitYaw=fb.yaw*(1-e); this.orbitPitch=fb.pitch*(1-e);
         const breath=Math.sin(Math.PI*t);
-        this.flightFovBoost=breath*Math.min(5,1.5+fb.intensity*3.5);
-        this.flybackArc=breath*0.14*(fb.yaw>=0?1:-1)*Math.min(1,fb.intensity+0.3);
+        this.flightFovBoost=breath*Math.min(1.8,0.6+fb.intensity*1.2);
+        this.flybackArc=breath*0.05*(fb.yaw>=0?1:-1)*Math.min(1,fb.intensity+0.3);
         if(t>=1){ this.flyback=null; this.flightFovBoost=0; this.flybackArc=0; this.roamHoldUntil=0; }
       }
       // 慣性滑動（放開後衰減）
@@ -504,12 +504,6 @@ export class ScreenSaverEngine {
       const uLen = Math.hypot(ux, uy, uz);
       if (uLen > 1e-5) {
         this.currentUp = { x: ux / uLen, y: uy / uLen, z: uz / uLen };
-      }
-
-      const effFov=this.currentFov+this.flightFovBoost;
-      if (Math.abs(this.camera.fov - effFov) > 0.01) {
-        this.camera.fov = effFov;
-        this.camera.updateProjectionMatrix();
       }
 
       if (this.embedOpts?.onScene) {
@@ -549,31 +543,42 @@ export class ScreenSaverEngine {
       }
       this.camera.lookAt(lookTarget);
       this.camera.updateMatrixWorld();
-      // 手動全景/行星電影運鏡飛行覆寫鏡頭
+      // 手動全景/行星電影運鏡：順順滑行（非飛移）
+      // 相機與視線目標連續插值：目標 smootherstep、相機偏移方向 slerp＋距離 log 插值，
+      // 每幀連續無跳格；終點為 canonical 構圖（zoom1/無偏移），到位重置偏移不跳變。
       if (this.embedOpts && (this.manualMode!=='roam' || this.flight)) {
-        this.holdRoam();
-        const dest = this.manualPose(aspect, dt);
+        if (!this.flight) this.holdRoam();
+        let dest = this.flight && this.flight.toMode==='roam'
+          ? { cam:new THREE.Vector3(pose.cam.x,pose.cam.y,pose.cam.z), target:new THREE.Vector3(pose.target.x,pose.target.y,pose.target.z) }
+          : this.manualPose(aspect, dt, !!this.flight);
         let absCam = dest.cam, absTarget = dest.target;
         if (this.flight) {
           const fl=this.flight;
-          if(!fl.ctrl){
+          if (!fl.dur) {
             const travel=fl.fromCam.distanceTo(dest.cam);
-            fl.dur=Math.max(1400,Math.min(2800,1200+Math.log10(1+travel)*650));
-            const mid=fl.fromCam.clone().add(dest.cam).multiplyScalar(0.5);
-            const side=new THREE.Vector3().crossVectors(dest.cam.clone().sub(fl.fromCam),new THREE.Vector3(0,1,0));
-            if(side.lengthSq()<1e-6) side.set(1,0,0); side.normalize();
-            fl.ctrl=mid.add(new THREE.Vector3(0,travel*0.16,0)).addScaledVector(side,travel*0.10);
+            const ratio=Math.max(1, travel/Math.max(0.001, fl.fromCam.distanceTo(fl.fromTarget)));
+            fl.dur=Math.max(3000, Math.min(4200, 2900 + Math.log10(ratio)*700));
           }
           const t=Math.min(1,(nowPerf-fl.t0)/fl.dur);
-          const e=t*t*t*(t*(t*6-15)+10);
-          const a=fl.fromCam.clone().lerp(fl.ctrl,e), b=fl.ctrl.clone().lerp(dest.cam,e);
-          absCam=a.lerp(b,e);
+          const e=t*t*t*(t*(t*6-15)+10); // smootherstep 緩入緩出
           absTarget=fl.fromTarget.clone().lerp(dest.target,e);
-          this.flightFovBoost=Math.sin(Math.PI*t)*4.5;
+          const fromOff=fl.fromCam.clone().sub(fl.fromTarget);
+          const toOff=dest.cam.clone().sub(dest.target);
+          const fromDist=Math.max(1e-4,fromOff.length()), toDist=Math.max(1e-4,toOff.length());
+          const q=new THREE.Quaternion().setFromUnitVectors(fromOff.clone().normalize(), toOff.clone().normalize());
+          const qPart=new THREE.Quaternion().slerp(q,e);
+          const dist=Math.exp(Math.log(fromDist)*(1-e)+Math.log(toDist)*e);
+          const off=fromOff.normalize().applyQuaternion(qPart).multiplyScalar(dist);
+          // 輕微弧度：中段緩緩抬升，幅度克制
+          off.y += Math.sin(Math.PI*e)*dist*0.045;
+          absCam=absTarget.clone().add(off);
+          this.flightFovBoost=Math.sin(Math.PI*t)*1.6;
           if (t>=1) {
             this.manualMode = fl.toMode; this.manualBody = fl.toBody; this.flight=null; this.flightFovBoost=0;
             this.zoom=1; this.zoomGoal=1; this.panX=0; this.panY=0; this.orbitYaw=0; this.orbitPitch=0;
             this.solarSystem.setOrbitsVisible(this.manualMode==='vista');
+            if (this.manualMode==='roam') { this.roamHoldUntil=0; }
+            absCam=dest.cam; absTarget=dest.target;
           }
         }
         originWorld = { x:absTarget.x, y:absTarget.y, z:absTarget.z };
@@ -589,9 +594,19 @@ export class ScreenSaverEngine {
         this.camera.lookAt(lt);
         this.camera.updateMatrixWorld();
         this.lastAbsCam.copy(absCam); this.lastAbsTarget.copy(absTarget);
+        if (!this.flight && (this.panX || this.panY)) {
+          // lastAbs 含平移，下一段滑行起點不跳
+          this.lastAbsCam.add(new THREE.Vector3(this.camera.position.x-(absCam.x-absTarget.x), this.camera.position.y-(absCam.y-absTarget.y), this.camera.position.z-(absCam.z-absTarget.z)));
+          this.lastAbsTarget.add(lt);
+        }
       } else {
-        this.lastAbsCam.set(pose.cam.x,pose.cam.y,pose.cam.z);
-        this.lastAbsTarget.set(pose.target.x,pose.target.y,pose.target.z);
+        this.lastAbsCam.set(pose.target.x+this.camera.position.x,pose.target.y+this.camera.position.y,pose.target.z+this.camera.position.z);
+        this.lastAbsTarget.set(pose.target.x+lookTarget.x,pose.target.y+lookTarget.y,pose.target.z+lookTarget.z);
+      }
+      const effFov=this.currentFov+this.flightFovBoost;
+      if (Math.abs(this.camera.fov - effFov) > 0.005) {
+        this.camera.fov = effFov;
+        this.camera.updateProjectionMatrix();
       }
 
       const elapsedSec = (nowPerf - this.startPerfMs) / 1000;
