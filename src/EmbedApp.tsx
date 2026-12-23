@@ -10,6 +10,7 @@ export const EmbedApp: React.FC = () => {
   const [label, setLabel] = useState('');
   const [settled, setSettled] = useState(false);
   const [labelVisible, setLabelVisible] = useState(false);
+  const [displayLabel, setDisplayLabel] = useState('');
   const [fullscreen, setFullscreen] = useState(false);
   const [chromeVisible, setChromeVisible] = useState(false);
   const [curtain, setCurtain] = useState(true);
@@ -77,8 +78,9 @@ export const EmbedApp: React.FC = () => {
 
   useEffect(() => {
     if (!settled || !label) { setLabelVisible(false); return; }
-    const t = window.setTimeout(() => setLabelVisible(true), 700);
-    return () => window.clearTimeout(t);
+    setDisplayLabel(label);
+    const raf = requestAnimationFrame(() => setLabelVisible(true));
+    return () => cancelAnimationFrame(raf);
   }, [settled, label]);
 
   return (
@@ -87,14 +89,14 @@ export const EmbedApp: React.FC = () => {
       <div aria-hidden style={{
         position:'absolute', left:'50%', bottom:26, transform:`translateX(-50%) translateY(${labelVisible?0:6}px)`,
         display:'flex', flexDirection:'column', alignItems:'center', gap:9,
-        opacity: labelVisible && !curtain ? 1 : 0, transition:'opacity 1s ease, transform 1s ease', pointerEvents:'none',
+        opacity: labelVisible && !curtain ? 1 : 0, transition: labelVisible ? 'opacity .3s ease, transform .3s ease' : 'none', pointerEvents:'none',
       }}>
         <span style={{width:4,height:4,borderRadius:999,background:'#f3e2b8',boxShadow:'0 0 10px 2px rgba(243,210,150,.75), 0 0 26px 6px rgba(243,210,150,.28)'}}/>
         <span style={{
           color:'#f6ecd7', fontFamily:"'Noto Serif TC', serif", fontSize:17, fontWeight:400,
           letterSpacing:'.5em', paddingLeft:'.5em', lineHeight:1.2,
           textShadow:'0 1px 14px rgba(0,0,0,.85), 0 0 30px rgba(0,0,0,.5)',
-        }}>{label.replace(/^・/,'')}</span>
+        }}>{displayLabel.replace(/^・/,'')}</span>
         <span style={{width:96,height:1,background:'linear-gradient(90deg, rgba(216,178,106,0) 0%, rgba(232,200,138,.55) 28%, rgba(250,230,185,.95) 50%, rgba(232,200,138,.55) 72%, rgba(216,178,106,0) 100%)'}}/>
       </div>
       <div aria-hidden style={{
