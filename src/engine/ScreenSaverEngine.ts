@@ -96,12 +96,22 @@ export class ScreenSaverEngine {
   private embedOpts: EmbedOptions | null = null;
   private paused = false;
   private interactive = false;
-  private zoom = 1; private panX = 0; private panY = 0;
+  private zoom = 1; private zoomGoal = 1; private panX = 0; private panY = 0;
+  private orbitYaw = 0; private orbitPitch = 0;
+  private yawVel = 0; private pitchVel = 0; private panVelX = 0; private panVelY = 0;
+  private gesturing = false;
   private roamHoldUntil = 0; private roamBlend = 1;
   private holdRoam(){ this.roamHoldUntil = performance.now() + 8000; }
   public setPaused(v:boolean){this.paused=v;}
-  public setInteractive(v:boolean){this.interactive=v; if(!v){this.zoom=1;this.panX=0;this.panY=0;} this.handleResize();}
-  public resetView(){this.zoom=1;this.panX=0;this.panY=0;this.roamHoldUntil=0;}
+  public setInteractive(v:boolean){this.interactive=v; this.renderer.domElement.style.touchAction = v ? 'none' : 'pan-y'; if(!v)this.resetView(); this.handleResize();}
+  public resetView(){this.zoom=1;this.zoomGoal=1;this.panX=0;this.panY=0;this.orbitYaw=0;this.orbitPitch=0;this.yawVel=0;this.pitchVel=0;this.panVelX=0;this.panVelY=0;this.roamHoldUntil=0;}
+  private applyZoomFactor(f:number){
+    // 0.4x-5x 軟邊界：超出部分以對數阻力壓縮，放開後彈回（橡皮筋）
+    const lo=Math.log(0.4), hi=Math.log(5);
+    let l=Math.log(this.zoomGoal)+Math.log(f);
+    if(l<lo) l=lo+(l-lo)*0.35; else if(l>hi) l=hi+(l-hi)*0.35;
+    this.zoomGoal=Math.exp(l);
+  }
   constructor(
     private readonly container: HTMLElement,
     private readonly onBackdropLuminance: (lum: number) => void,
@@ -198,14 +208,56 @@ export class ScreenSaverEngine {
   private attachGestures(): void {
     const el = this.renderer.domElement;
     el.style.touchAction = 'pan-y';
-    let lastX=0,lastY=0,dragging=false,pinchDist=0,pinchMidX=0,pinchMidY=0;
-    el.addEventListener('pointerdown',e=>{if(!this.interactive)return;this.holdRoam();dragging=true;lastX=e.clientX;lastY=e.clientY;});
-    el.addEventListener('pointermove',e=>{if(!this.interactive||!dragging)return;this.holdRoam();this.panX+=(e.clientX-lastX)/Math.max(1,el.clientWidth);this.panY+=(e.clientY-lastY)/Math.max(1,el.clientHeight);lastX=e.clientX;lastY=e.clientY;});
-    el.addEventListener('pointerup',()=>{dragging=false;this.holdRoam();});
-    el.addEventListener('pointercancel',()=>{dragging=false;this.holdRoam();});
-    el.addEventListener('wheel',e=>{if(!this.interactive)return;e.preventDefault();this.holdRoam();this.zoom=Math.max(0.5,Math.min(3,this.zoom*(e.deltaY<0?1.08:0.92)));},{passive:false});
-    el.addEventListener('touchmove',e=>{if(!this.interactive||e.touches.length!==2)return;e.preventDefault();this.holdRoam();dragging=false;const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);const mx=(e.touches[0].clientX+e.touches[1].clientX)/2,my=(e.touches[0].clientY+e.touches[1].clientY)/2;if(pinchDist>0){this.zoom=Math.max(0.5,Math.min(3,this.zoom*d/pinchDist));this.panX+=(mx-pinchMidX)/Math.max(1,el.clientWidth);this.panY+=(my-pinchMidY)/Math.max(1,el.clientHeight);}pinchDist=d;pinchMidX=mx;pinchMidY=my;},{passive:false});
-    el.addEventListener('touchend',()=>{pinchDist=0;this.holdRoam();});
+    const PITCH_MAX = 80 * Math.PI / 180;
+    let lastX=0,lastY=0,lastT=0,dragging=false,pinchDist=0,pinchMidX=0,pinchMidY=0,lastTap=0;
+    const pointers = new Set<number>();
+    el.addEventListener('pointerdown',e=>{
+      if(!this.interactive)return;
+      this.holdRoam(); pointers.add(e.pointerId);
+      const now=performance.now();
+      if(pointers.size===1 && now-lastTap<320){ this.resetView(); lastTap=0; dragging=false; return; }
+      lastTap=now;
+      if(pointers.size>1){ dragging=false; return; }
+      dragging=true; this.gesturing=true;
+      this.yawVel=0; this.pitchVel=0; this.panVelX=0; this.panVelY=0;
+      lastX=e.clientX; lastY=e.clientY; lastT=now;
+    });
+    el.addEventListener('pointermove',e=>{
+      if(!this.interactive||!dragging||pointers.size>1)return;
+      this.holdRoam();
+      const now=performance.now(), dt=Math.max(1,now-lastT)/1000;
+      const dx=e.clientX-lastX, dy=e.clientY-lastY;
+      const dYaw=-dx*0.0052, dPitch=-dy*0.0052;
+      this.orbitYaw+=dYaw;
+      this.orbitPitch=Math.max(-PITCH_MAX,Math.min(PITCH_MAX,this.orbitPitch+dPitch));
+      // 慣性速度（指數平滑）
+      this.yawVel=this.yawVel*0.7+(dYaw/dt)*0.3;
+      this.pitchVel=this.pitchVel*0.7+(dPitch/dt)*0.3;
+      lastX=e.clientX; lastY=e.clientY; lastT=now;
+    });
+    const endPointer=(e:PointerEvent)=>{
+      pointers.delete(e.pointerId);
+      if(pointers.size===0){ dragging=false; this.gesturing=false; }
+      this.holdRoam();
+    };
+    el.addEventListener('pointerup',endPointer);
+    el.addEventListener('pointercancel',endPointer);
+    el.addEventListener('wheel',e=>{if(!this.interactive)return;e.preventDefault();this.holdRoam();this.applyZoomFactor(e.deltaY<0?1.08:0.92);},{passive:false});
+    el.addEventListener('touchmove',e=>{
+      if(!this.interactive||e.touches.length!==2)return;
+      e.preventDefault(); this.holdRoam(); dragging=false; this.gesturing=true;
+      const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
+      const mx=(e.touches[0].clientX+e.touches[1].clientX)/2,my=(e.touches[0].clientY+e.touches[1].clientY)/2;
+      if(pinchDist>0){
+        this.applyZoomFactor(d/pinchDist);
+        const dPanX=(mx-pinchMidX)/Math.max(1,el.clientWidth);
+        const dPanY=(my-pinchMidY)/Math.max(1,el.clientHeight);
+        this.panX+=dPanX; this.panY+=dPanY;
+        this.panVelX=this.panVelX*0.7+dPanX*8; this.panVelY=this.panVelY*0.7+dPanY*8;
+      }
+      pinchDist=d; pinchMidX=mx; pinchMidY=my;
+    },{passive:false});
+    el.addEventListener('touchend',e=>{pinchDist=0; if(e.touches.length===0)this.gesturing=false; this.holdRoam();});
     el.addEventListener('dblclick',()=>{if(this.interactive)this.resetView();});
   }
 
@@ -330,11 +382,28 @@ export class ScreenSaverEngine {
       const aspect = Math.max(0.3, this.container.clientWidth / Math.max(1, this.container.clientHeight));
       const roamHeld = this.embedOpts !== null && performance.now() < this.roamHoldUntil;
       this.roamBlend = Math.max(0, Math.min(1, this.roamBlend + (roamHeld ? -dt * 3 : dt / 3.5)));
-      if (!roamHeld && this.roamBlend > 0 && this.roamBlend < 1) {
-        const ease = 1 - Math.exp(-1.1 * dt);
-        this.zoom += (1 - this.zoom) * ease;
-        this.panX += (0 - this.panX) * ease;
-        this.panY += (0 - this.panY) * ease;
+      // 慣性滑動（放開後衰減）
+      if (!this.gesturing && this.embedOpts) {
+        const PITCH_MAX = 80 * Math.PI / 180;
+        this.orbitYaw += this.yawVel * dt;
+        this.orbitPitch = Math.max(-PITCH_MAX, Math.min(PITCH_MAX, this.orbitPitch + this.pitchVel * dt));
+        if (Math.abs(this.orbitPitch) >= PITCH_MAX) this.pitchVel = 0;
+        this.panX += this.panVelX * dt; this.panY += this.panVelY * dt;
+        const decay = Math.exp(-2.2 * dt);
+        this.yawVel *= decay; this.pitchVel *= decay; this.panVelX *= decay; this.panVelY *= decay;
+      }
+      // 縮放橡皮筋：放開後目標彈回 0.4-5，顯示值平順跟隨
+      if (!this.gesturing) {
+        const clamped = Math.max(0.4, Math.min(5, this.zoomGoal));
+        this.zoomGoal += (clamped - this.zoomGoal) * (1 - Math.exp(-7 * dt));
+      }
+      this.zoom += (this.zoomGoal - this.zoom) * (1 - Math.exp(-14 * dt));
+      // 漫遊恢復：視角偏移緩慢消退平順銜接，不硬拉回
+      if (!roamHeld && this.roamBlend > 0) {
+        const fade = Math.exp(-0.14 * dt * this.roamBlend);
+        this.orbitYaw *= fade; this.orbitPitch *= fade;
+        this.panX *= fade; this.panY *= fade;
+        this.zoomGoal += (1 - this.zoomGoal) * (1 - Math.exp(-0.14 * dt * this.roamBlend));
       }
       const pose = this.director.update(dt * this.roamBlend, this.latestFrame, 'viewing', aspect);
       const cineDamp = 1 - Math.exp(-5.0 * dt);
@@ -365,13 +434,25 @@ export class ScreenSaverEngine {
         (pose.cam.y - originWorld.y) / this.zoom,
         (pose.cam.z - originWorld.z) / this.zoom,
       );
+      // 一指 orbit：繞主體旋轉相機偏移
+      if (this.orbitYaw || this.orbitPitch) {
+        const right0 = new THREE.Vector3().crossVectors(this.camera.up, this.camera.position).normalize();
+        this.camera.position.applyAxisAngle(right0, this.orbitPitch);
+        this.camera.position.applyAxisAngle(this.camera.up, this.orbitYaw);
+      }
+      // 兩指平移：相機與視線目標同步移，主體真的離開中央
+      const lookTarget = new THREE.Vector3(0, 0, 0);
       if (this.panX || this.panY) {
         const dist = this.camera.position.length();
         const right = new THREE.Vector3().crossVectors(this.camera.up, this.camera.position).normalize();
         const upv = new THREE.Vector3().crossVectors(this.camera.position, right).normalize();
-        this.camera.position.addScaledVector(right, -this.panX * dist).addScaledVector(upv, this.panY * dist);
+        const shift = new THREE.Vector3()
+          .addScaledVector(right, -this.panX * dist)
+          .addScaledVector(upv, this.panY * dist);
+        this.camera.position.add(shift);
+        lookTarget.add(shift);
       }
-      this.camera.lookAt(0, 0, 0);
+      this.camera.lookAt(lookTarget);
       this.camera.updateMatrixWorld();
 
       const elapsedSec = (nowPerf - this.startPerfMs) / 1000;
