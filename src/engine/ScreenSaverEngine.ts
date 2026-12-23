@@ -101,21 +101,20 @@ export class ScreenSaverEngine {
   private yawVel = 0; private pitchVel = 0; private panVelX = 0; private panVelY = 0;
   private gesturing = false;
   private flyback: { t0:number; dur:number; zoom:number; panX:number; panY:number; yaw:number; pitch:number; intensity:number } | null = null;
-  private warpCanvas: HTMLCanvasElement | null = null;
-  private warpStars: { a:number; r:number; s:number }[] = [];
+  private flightFovBoost = 0; private flybackArc = 0;
   private roamHoldUntil = 0; private roamBlend = 1;
   // 手動全景/行星模式（Lv7+ 捏小切全景、全景點行星飛過去）
   private manualMode: 'roam'|'vista'|'body' = 'roam';
   private manualBody: BodyId | null = null;
   private prevBody: BodyId | null = null;
   private vistaAngle = 0.55;
-  private flight: { t0:number; dur:number; fromCam:THREE.Vector3; fromTarget:THREE.Vector3; toMode:'vista'|'body'|'roam'; toBody:BodyId|null } | null = null;
+  private flight: { t0:number; dur:number; fromCam:THREE.Vector3; fromTarget:THREE.Vector3; ctrl:THREE.Vector3|null; toMode:'vista'|'body'|'roam'; toBody:BodyId|null } | null = null;
   private lastAbsCam = new THREE.Vector3(); private lastAbsTarget = new THREE.Vector3();
   private level(){ return this.embedOpts ? Math.max(1,Math.min(10,this.embedOpts.level)) : 0; }
   private bodyUnlocked(id:BodyId){ const lv=this.level(); if(id==='earth')return lv>=1; if(id==='moon')return lv>=5; if(id==='sun')return lv>=7; return lv>=6; }
   private flyTo(toMode:'vista'|'body'|'roam', toBody:BodyId|null){
     this.yawVel=0;this.pitchVel=0;this.panVelX=0;this.panVelY=0;this.gesturing=false;this.flyback=null;
-    this.flight={ t0:performance.now(), dur:1500, fromCam:this.lastAbsCam.clone(), fromTarget:this.lastAbsTarget.clone(), toMode, toBody };
+    this.flight={ t0:performance.now(), dur:1700, fromCam:this.lastAbsCam.clone(), fromTarget:this.lastAbsTarget.clone(), ctrl:null, toMode, toBody };
     this.holdRoam();
   }
   private manualPose(aspect:number, dt:number): { cam:THREE.Vector3; target:THREE.Vector3 } {
@@ -142,33 +141,14 @@ export class ScreenSaverEngine {
   private holdRoam(){ this.roamHoldUntil = performance.now() + 8000; }
   public setPaused(v:boolean){this.paused=v;}
   public setInteractive(v:boolean){this.interactive=v; this.renderer.domElement.style.touchAction = v ? 'none' : 'pan-y'; if(!v)this.resetView(); this.handleResize();}
-  public resetView(){this.manualMode='roam';this.manualBody=null;this.flight=null;this.solarSystem?.setOrbitsVisible(false);this.flyback=null;this.drawWarp(0);this.zoom=1;this.zoomGoal=1;this.panX=0;this.panY=0;this.orbitYaw=0;this.orbitPitch=0;this.yawVel=0;this.pitchVel=0;this.panVelX=0;this.panVelY=0;this.roamHoldUntil=0;}
-  // 雙擊重置：電影式飛回（約1.2秒緩入緩出）＋超空間星線，強度依距離
+  public resetView(){this.manualMode='roam';this.manualBody=null;this.flight=null;this.solarSystem?.setOrbitsVisible(false);this.flyback=null;this.flightFovBoost=0;this.flybackArc=0;this.zoom=1;this.zoomGoal=1;this.panX=0;this.panY=0;this.orbitYaw=0;this.orbitPitch=0;this.yawVel=0;this.pitchVel=0;this.panVelX=0;this.panVelY=0;this.roamHoldUntil=0;}
+  // 雙擊重置：電影運鏡飛回（緩入緩出＋弧線掃掠＋景深呼吸）
   public flybackReset(){
     const dist = Math.abs(Math.log(Math.max(0.05,this.zoom))) + Math.hypot(this.panX,this.panY)*1.6 + Math.hypot(this.orbitYaw,this.orbitPitch)*0.55;
     if (dist < 0.03) { this.resetView(); return; }
     this.yawVel=0; this.pitchVel=0; this.panVelX=0; this.panVelY=0; this.gesturing=false;
     this.flyback = { t0: performance.now(), dur: 900 + Math.min(600, dist*260), zoom:this.zoom, panX:this.panX, panY:this.panY, yaw:this.orbitYaw, pitch:this.orbitPitch, intensity: Math.max(0.18, Math.min(1, dist/1.5)) };
     this.holdRoam();
-  }
-  private drawWarp(k:number){
-    if(!this.warpCanvas) return;
-    const c=this.warpCanvas, ctx=c.getContext('2d'); if(!ctx) return;
-    const w=c.width, h=c.height;
-    ctx.clearRect(0,0,w,h);
-    if(k<=0.01) return;
-    const cx=w/2, cy=h/2, maxR=Math.hypot(cx,cy);
-    ctx.lineCap='round';
-    for(const st of this.warpStars){
-      const r0=st.r*maxR, len=(14+st.s*150)*k*(0.25+st.r);
-      const x0=cx+Math.cos(st.a)*r0, y0=cy+Math.sin(st.a)*r0;
-      const x1=cx+Math.cos(st.a)*(r0+len), y1=cy+Math.sin(st.a)*(r0+len);
-      const g=ctx.createLinearGradient(x0,y0,x1,y1);
-      g.addColorStop(0,'rgba(190,215,255,0)');
-      g.addColorStop(1,`rgba(235,244,255,${0.75*k*st.s})`);
-      ctx.strokeStyle=g; ctx.lineWidth=0.6+st.s*1.5*k;
-      ctx.beginPath(); ctx.moveTo(x0,y0); ctx.lineTo(x1,y1); ctx.stroke();
-    }
   }
   private applyZoomFactor(f:number){
     if(this.embedOpts && this.level()>=7 && !this.flight){
@@ -277,11 +257,6 @@ export class ScreenSaverEngine {
     };
 
     if (this.embedOpts) {
-      this.warpCanvas = document.createElement('canvas');
-      this.warpCanvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3';
-      container.style.position = container.style.position || 'relative';
-      container.appendChild(this.warpCanvas);
-      for(let i=0;i<260;i++) this.warpStars.push({a:Math.random()*Math.PI*2, r:Math.pow(Math.random(),0.65), s:0.35+Math.random()*0.65});
       this.attachGestures();
     }
     this.startLoop();
@@ -299,7 +274,7 @@ export class ScreenSaverEngine {
     const pointers = new Set<number>();
     el.addEventListener('pointerdown',e=>{
       if(!this.interactive)return;
-      if(this.flyback && performance.now()-this.flyback.t0>350){ this.flyback=null; this.drawWarp(0); }
+      if(this.flyback && performance.now()-this.flyback.t0>350){ this.flyback=null; this.flightFovBoost=0; this.flybackArc=0; }
       this.holdRoam(); pointers.add(e.pointerId);
       const now=performance.now();
       if(pointers.size===1 && now-lastTap<320){ lastTap=0; dragging=false; this.doubleTapReset(); return; }
@@ -484,20 +459,17 @@ export class ScreenSaverEngine {
       const aspect = Math.max(0.3, this.container.clientWidth / Math.max(1, this.container.clientHeight));
       const roamHeld = this.embedOpts !== null && performance.now() < this.roamHoldUntil;
       this.roamBlend = Math.max(0, Math.min(1, this.roamBlend + (roamHeld ? -dt * 3 : dt / 3.5)));
-      // 飛回預設：緩入緩出插值＋星線強度（中段最強、到位收束）
+      // 飛回預設：緩入緩出插值＋景深呼吸＋弧線掃掠
       if (this.flyback) {
         const fb=this.flyback, t=Math.min(1,(nowPerf-fb.t0)/fb.dur);
         const e=t*t*t*(t*(t*6-15)+10); // smootherstep
         this.zoom=this.zoomGoal=Math.exp(Math.log(fb.zoom)*(1-e));
         this.panX=fb.panX*(1-e); this.panY=fb.panY*(1-e);
         this.orbitYaw=fb.yaw*(1-e); this.orbitPitch=fb.pitch*(1-e);
-        if(this.warpCanvas){
-          const dpr=Math.min(2,window.devicePixelRatio||1);
-          const cw=Math.max(1,Math.floor(this.container.clientWidth*dpr)), ch=Math.max(1,Math.floor(this.container.clientHeight*dpr));
-          if(this.warpCanvas.width!==cw||this.warpCanvas.height!==ch){this.warpCanvas.width=cw;this.warpCanvas.height=ch;}
-        }
-        this.drawWarp(Math.sin(Math.PI*t)*fb.intensity);
-        if(t>=1){ this.flyback=null; this.drawWarp(0); this.roamHoldUntil=0; }
+        const breath=Math.sin(Math.PI*t);
+        this.flightFovBoost=breath*Math.min(5,1.5+fb.intensity*3.5);
+        this.flybackArc=breath*0.14*(fb.yaw>=0?1:-1)*Math.min(1,fb.intensity+0.3);
+        if(t>=1){ this.flyback=null; this.flightFovBoost=0; this.flybackArc=0; this.roamHoldUntil=0; }
       }
       // 慣性滑動（放開後衰減）
       if (!this.gesturing && this.embedOpts && !this.flyback) {
@@ -534,8 +506,9 @@ export class ScreenSaverEngine {
         this.currentUp = { x: ux / uLen, y: uy / uLen, z: uz / uLen };
       }
 
-      if (Math.abs(this.camera.fov - this.currentFov) > 0.01) {
-        this.camera.fov = this.currentFov;
+      const effFov=this.currentFov+this.flightFovBoost;
+      if (Math.abs(this.camera.fov - effFov) > 0.01) {
+        this.camera.fov = effFov;
         this.camera.updateProjectionMatrix();
       }
 
@@ -557,10 +530,10 @@ export class ScreenSaverEngine {
         (pose.cam.z - originWorld.z) / this.zoom,
       );
       // 一指 orbit：繞主體旋轉相機偏移
-      if (this.orbitYaw || this.orbitPitch) {
+      if (this.orbitYaw || this.orbitPitch || this.flybackArc) {
         const right0 = new THREE.Vector3().crossVectors(this.camera.up, this.camera.position).normalize();
         this.camera.position.applyAxisAngle(right0, this.orbitPitch);
-        this.camera.position.applyAxisAngle(this.camera.up, this.orbitYaw);
+        this.camera.position.applyAxisAngle(this.camera.up, this.orbitYaw + this.flybackArc);
       }
       // 兩指平移：相機與視線目標同步移，主體真的離開中央
       const lookTarget = new THREE.Vector3(0, 0, 0);
@@ -576,24 +549,29 @@ export class ScreenSaverEngine {
       }
       this.camera.lookAt(lookTarget);
       this.camera.updateMatrixWorld();
-      // 手動全景/行星與星線飛行覆寫鏡頭
+      // 手動全景/行星電影運鏡飛行覆寫鏡頭
       if (this.embedOpts && (this.manualMode!=='roam' || this.flight)) {
         this.holdRoam();
         const dest = this.manualPose(aspect, dt);
         let absCam = dest.cam, absTarget = dest.target;
         if (this.flight) {
-          const fl=this.flight, t=Math.min(1,(nowPerf-fl.t0)/fl.dur);
-          const e=t*t*t*(t*(t*6-15)+10);
-          absCam = fl.fromCam.clone().lerp(dest.cam, e);
-          absTarget = fl.fromTarget.clone().lerp(dest.target, e);
-          if(this.warpCanvas){
-            const dpr=Math.min(2,window.devicePixelRatio||1);
-            const cw=Math.max(1,Math.floor(this.container.clientWidth*dpr)), ch=Math.max(1,Math.floor(this.container.clientHeight*dpr));
-            if(this.warpCanvas.width!==cw||this.warpCanvas.height!==ch){this.warpCanvas.width=cw;this.warpCanvas.height=ch;}
+          const fl=this.flight;
+          if(!fl.ctrl){
+            const travel=fl.fromCam.distanceTo(dest.cam);
+            fl.dur=Math.max(1400,Math.min(2800,1200+Math.log10(1+travel)*650));
+            const mid=fl.fromCam.clone().add(dest.cam).multiplyScalar(0.5);
+            const side=new THREE.Vector3().crossVectors(dest.cam.clone().sub(fl.fromCam),new THREE.Vector3(0,1,0));
+            if(side.lengthSq()<1e-6) side.set(1,0,0); side.normalize();
+            fl.ctrl=mid.add(new THREE.Vector3(0,travel*0.16,0)).addScaledVector(side,travel*0.10);
           }
-          this.drawWarp(Math.sin(Math.PI*t)*0.95);
+          const t=Math.min(1,(nowPerf-fl.t0)/fl.dur);
+          const e=t*t*t*(t*(t*6-15)+10);
+          const a=fl.fromCam.clone().lerp(fl.ctrl,e), b=fl.ctrl.clone().lerp(dest.cam,e);
+          absCam=a.lerp(b,e);
+          absTarget=fl.fromTarget.clone().lerp(dest.target,e);
+          this.flightFovBoost=Math.sin(Math.PI*t)*4.5;
           if (t>=1) {
-            this.manualMode = fl.toMode; this.manualBody = fl.toBody; this.flight=null; this.drawWarp(0);
+            this.manualMode = fl.toMode; this.manualBody = fl.toBody; this.flight=null; this.flightFovBoost=0;
             this.zoom=1; this.zoomGoal=1; this.panX=0; this.panY=0; this.orbitYaw=0; this.orbitPitch=0;
             this.solarSystem.setOrbitsVisible(this.manualMode==='vista');
           }
@@ -642,7 +620,7 @@ export class ScreenSaverEngine {
       if (this.useComposer) {
         this.bloomPass.strength =
           this.baseBloomStrength *
-          (0.86 + this.fastSunVis * 0.22 + diamondPulse * 0.24 + irisFirstLightKiss * 0.18);
+          (0.86 + this.fastSunVis * 0.22 + diamondPulse * 0.24 + irisFirstLightKiss * 0.18 + this.flightFovBoost * 0.02);
       }
 
       const rawLum = this.estimateCenterBackdropLuminance();
