@@ -100,11 +100,41 @@ export class ScreenSaverEngine {
   private orbitYaw = 0; private orbitPitch = 0;
   private yawVel = 0; private pitchVel = 0; private panVelX = 0; private panVelY = 0;
   private gesturing = false;
+  private flyback: { t0:number; dur:number; zoom:number; panX:number; panY:number; yaw:number; pitch:number; intensity:number } | null = null;
+  private warpCanvas: HTMLCanvasElement | null = null;
+  private warpStars: { a:number; r:number; s:number }[] = [];
   private roamHoldUntil = 0; private roamBlend = 1;
   private holdRoam(){ this.roamHoldUntil = performance.now() + 8000; }
   public setPaused(v:boolean){this.paused=v;}
   public setInteractive(v:boolean){this.interactive=v; this.renderer.domElement.style.touchAction = v ? 'none' : 'pan-y'; if(!v)this.resetView(); this.handleResize();}
-  public resetView(){this.zoom=1;this.zoomGoal=1;this.panX=0;this.panY=0;this.orbitYaw=0;this.orbitPitch=0;this.yawVel=0;this.pitchVel=0;this.panVelX=0;this.panVelY=0;this.roamHoldUntil=0;}
+  public resetView(){this.flyback=null;this.drawWarp(0);this.zoom=1;this.zoomGoal=1;this.panX=0;this.panY=0;this.orbitYaw=0;this.orbitPitch=0;this.yawVel=0;this.pitchVel=0;this.panVelX=0;this.panVelY=0;this.roamHoldUntil=0;}
+  // 雙擊重置：電影式飛回（約1.2秒緩入緩出）＋超空間星線，強度依距離
+  public flybackReset(){
+    const dist = Math.abs(Math.log(Math.max(0.05,this.zoom))) + Math.hypot(this.panX,this.panY)*1.6 + Math.hypot(this.orbitYaw,this.orbitPitch)*0.55;
+    if (dist < 0.03) { this.resetView(); return; }
+    this.yawVel=0; this.pitchVel=0; this.panVelX=0; this.panVelY=0; this.gesturing=false;
+    this.flyback = { t0: performance.now(), dur: 900 + Math.min(600, dist*260), zoom:this.zoom, panX:this.panX, panY:this.panY, yaw:this.orbitYaw, pitch:this.orbitPitch, intensity: Math.max(0.18, Math.min(1, dist/1.5)) };
+    this.holdRoam();
+  }
+  private drawWarp(k:number){
+    if(!this.warpCanvas) return;
+    const c=this.warpCanvas, ctx=c.getContext('2d'); if(!ctx) return;
+    const w=c.width, h=c.height;
+    ctx.clearRect(0,0,w,h);
+    if(k<=0.01) return;
+    const cx=w/2, cy=h/2, maxR=Math.hypot(cx,cy);
+    ctx.lineCap='round';
+    for(const st of this.warpStars){
+      const r0=st.r*maxR, len=(14+st.s*150)*k*(0.25+st.r);
+      const x0=cx+Math.cos(st.a)*r0, y0=cy+Math.sin(st.a)*r0;
+      const x1=cx+Math.cos(st.a)*(r0+len), y1=cy+Math.sin(st.a)*(r0+len);
+      const g=ctx.createLinearGradient(x0,y0,x1,y1);
+      g.addColorStop(0,'rgba(190,215,255,0)');
+      g.addColorStop(1,`rgba(235,244,255,${0.75*k*st.s})`);
+      ctx.strokeStyle=g; ctx.lineWidth=0.6+st.s*1.5*k;
+      ctx.beginPath(); ctx.moveTo(x0,y0); ctx.lineTo(x1,y1); ctx.stroke();
+    }
+  }
   private applyZoomFactor(f:number){
     // 0.4x-5x 軟邊界：超出部分以對數阻力壓縮，放開後彈回（橡皮筋）
     const lo=Math.log(0.4), hi=Math.log(5);
@@ -202,7 +232,14 @@ export class ScreenSaverEngine {
       }),
     };
 
-    if (this.embedOpts) this.attachGestures();
+    if (this.embedOpts) {
+      this.warpCanvas = document.createElement('canvas');
+      this.warpCanvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3';
+      container.style.position = container.style.position || 'relative';
+      container.appendChild(this.warpCanvas);
+      for(let i=0;i<260;i++) this.warpStars.push({a:Math.random()*Math.PI*2, r:Math.pow(Math.random(),0.65), s:0.35+Math.random()*0.65});
+      this.attachGestures();
+    }
     this.startLoop();
   }
   private attachGestures(): void {
@@ -213,9 +250,10 @@ export class ScreenSaverEngine {
     const pointers = new Set<number>();
     el.addEventListener('pointerdown',e=>{
       if(!this.interactive)return;
+      if(this.flyback && performance.now()-this.flyback.t0>350){ this.flyback=null; this.drawWarp(0); }
       this.holdRoam(); pointers.add(e.pointerId);
       const now=performance.now();
-      if(pointers.size===1 && now-lastTap<320){ this.resetView(); lastTap=0; dragging=false; return; }
+      if(pointers.size===1 && now-lastTap<320){ this.flybackReset(); lastTap=0; dragging=false; return; }
       lastTap=now;
       if(pointers.size>1){ dragging=false; return; }
       dragging=true; this.gesturing=true;
@@ -258,7 +296,7 @@ export class ScreenSaverEngine {
       pinchDist=d; pinchMidX=mx; pinchMidY=my;
     },{passive:false});
     el.addEventListener('touchend',e=>{pinchDist=0; if(e.touches.length===0)this.gesturing=false; this.holdRoam();});
-    el.addEventListener('dblclick',()=>{if(this.interactive)this.resetView();});
+    el.addEventListener('dblclick',()=>{if(this.interactive)this.flybackReset();});
   }
 
   private applyActiveQualityProfile(focusBody: BodyId | null): void {
@@ -382,8 +420,23 @@ export class ScreenSaverEngine {
       const aspect = Math.max(0.3, this.container.clientWidth / Math.max(1, this.container.clientHeight));
       const roamHeld = this.embedOpts !== null && performance.now() < this.roamHoldUntil;
       this.roamBlend = Math.max(0, Math.min(1, this.roamBlend + (roamHeld ? -dt * 3 : dt / 3.5)));
+      // 飛回預設：緩入緩出插值＋星線強度（中段最強、到位收束）
+      if (this.flyback) {
+        const fb=this.flyback, t=Math.min(1,(nowPerf-fb.t0)/fb.dur);
+        const e=t*t*t*(t*(t*6-15)+10); // smootherstep
+        this.zoom=this.zoomGoal=Math.exp(Math.log(fb.zoom)*(1-e));
+        this.panX=fb.panX*(1-e); this.panY=fb.panY*(1-e);
+        this.orbitYaw=fb.yaw*(1-e); this.orbitPitch=fb.pitch*(1-e);
+        if(this.warpCanvas){
+          const dpr=Math.min(2,window.devicePixelRatio||1);
+          const cw=Math.max(1,Math.floor(this.container.clientWidth*dpr)), ch=Math.max(1,Math.floor(this.container.clientHeight*dpr));
+          if(this.warpCanvas.width!==cw||this.warpCanvas.height!==ch){this.warpCanvas.width=cw;this.warpCanvas.height=ch;}
+        }
+        this.drawWarp(Math.sin(Math.PI*t)*fb.intensity);
+        if(t>=1){ this.flyback=null; this.drawWarp(0); this.roamHoldUntil=0; }
+      }
       // 慣性滑動（放開後衰減）
-      if (!this.gesturing && this.embedOpts) {
+      if (!this.gesturing && this.embedOpts && !this.flyback) {
         const PITCH_MAX = 80 * Math.PI / 180;
         this.orbitYaw += this.yawVel * dt;
         this.orbitPitch = Math.max(-PITCH_MAX, Math.min(PITCH_MAX, this.orbitPitch + this.pitchVel * dt));
@@ -399,7 +452,7 @@ export class ScreenSaverEngine {
       }
       this.zoom += (this.zoomGoal - this.zoom) * (1 - Math.exp(-14 * dt));
       // 漫遊恢復：視角偏移緩慢消退平順銜接，不硬拉回
-      if (!roamHeld && this.roamBlend > 0) {
+      if (!roamHeld && this.roamBlend > 0 && !this.flyback) {
         const fade = Math.exp(-0.14 * dt * this.roamBlend);
         this.orbitYaw *= fade; this.orbitPitch *= fade;
         this.panX *= fade; this.panY *= fade;
