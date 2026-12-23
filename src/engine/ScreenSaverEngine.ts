@@ -97,9 +97,11 @@ export class ScreenSaverEngine {
   private paused = false;
   private interactive = false;
   private zoom = 1; private panX = 0; private panY = 0;
+  private roamHoldUntil = 0; private roamBlend = 1;
+  private holdRoam(){ this.roamHoldUntil = performance.now() + 8000; }
   public setPaused(v:boolean){this.paused=v;}
   public setInteractive(v:boolean){this.interactive=v; if(!v){this.zoom=1;this.panX=0;this.panY=0;} this.handleResize();}
-  public resetView(){this.zoom=1;this.panX=0;this.panY=0;}
+  public resetView(){this.zoom=1;this.panX=0;this.panY=0;this.roamHoldUntil=0;}
   constructor(
     private readonly container: HTMLElement,
     private readonly onBackdropLuminance: (lum: number) => void,
@@ -197,12 +199,13 @@ export class ScreenSaverEngine {
     const el = this.renderer.domElement;
     el.style.touchAction = 'pan-y';
     let lastX=0,lastY=0,dragging=false,pinchDist=0,pinchMidX=0,pinchMidY=0;
-    el.addEventListener('pointerdown',e=>{if(!this.interactive)return;dragging=true;lastX=e.clientX;lastY=e.clientY;});
-    el.addEventListener('pointermove',e=>{if(!this.interactive||!dragging)return;this.panX+=(e.clientX-lastX)/Math.max(1,el.clientWidth);this.panY+=(e.clientY-lastY)/Math.max(1,el.clientHeight);lastX=e.clientX;lastY=e.clientY;});
-    el.addEventListener('pointerup',()=>{dragging=false;});
-    el.addEventListener('wheel',e=>{if(!this.interactive)return;e.preventDefault();this.zoom=Math.max(0.5,Math.min(3,this.zoom*(e.deltaY<0?1.08:0.92)));},{passive:false});
-    el.addEventListener('touchmove',e=>{if(!this.interactive||e.touches.length!==2)return;e.preventDefault();dragging=false;const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);const mx=(e.touches[0].clientX+e.touches[1].clientX)/2,my=(e.touches[0].clientY+e.touches[1].clientY)/2;if(pinchDist>0){this.zoom=Math.max(0.5,Math.min(3,this.zoom*d/pinchDist));this.panX+=(mx-pinchMidX)/Math.max(1,el.clientWidth);this.panY+=(my-pinchMidY)/Math.max(1,el.clientHeight);}pinchDist=d;pinchMidX=mx;pinchMidY=my;},{passive:false});
-    el.addEventListener('touchend',()=>{pinchDist=0;});
+    el.addEventListener('pointerdown',e=>{if(!this.interactive)return;this.holdRoam();dragging=true;lastX=e.clientX;lastY=e.clientY;});
+    el.addEventListener('pointermove',e=>{if(!this.interactive||!dragging)return;this.holdRoam();this.panX+=(e.clientX-lastX)/Math.max(1,el.clientWidth);this.panY+=(e.clientY-lastY)/Math.max(1,el.clientHeight);lastX=e.clientX;lastY=e.clientY;});
+    el.addEventListener('pointerup',()=>{dragging=false;this.holdRoam();});
+    el.addEventListener('pointercancel',()=>{dragging=false;this.holdRoam();});
+    el.addEventListener('wheel',e=>{if(!this.interactive)return;e.preventDefault();this.holdRoam();this.zoom=Math.max(0.5,Math.min(3,this.zoom*(e.deltaY<0?1.08:0.92)));},{passive:false});
+    el.addEventListener('touchmove',e=>{if(!this.interactive||e.touches.length!==2)return;e.preventDefault();this.holdRoam();dragging=false;const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);const mx=(e.touches[0].clientX+e.touches[1].clientX)/2,my=(e.touches[0].clientY+e.touches[1].clientY)/2;if(pinchDist>0){this.zoom=Math.max(0.5,Math.min(3,this.zoom*d/pinchDist));this.panX+=(mx-pinchMidX)/Math.max(1,el.clientWidth);this.panY+=(my-pinchMidY)/Math.max(1,el.clientHeight);}pinchDist=d;pinchMidX=mx;pinchMidY=my;},{passive:false});
+    el.addEventListener('touchend',()=>{pinchDist=0;this.holdRoam();});
     el.addEventListener('dblclick',()=>{if(this.interactive)this.resetView();});
   }
 
@@ -325,7 +328,15 @@ export class ScreenSaverEngine {
       }
 
       const aspect = Math.max(0.3, this.container.clientWidth / Math.max(1, this.container.clientHeight));
-      const pose = this.director.update(dt, this.latestFrame, 'viewing', aspect);
+      const roamHeld = this.embedOpts !== null && performance.now() < this.roamHoldUntil;
+      this.roamBlend = Math.max(0, Math.min(1, this.roamBlend + (roamHeld ? -dt * 3 : dt / 3.5)));
+      if (!roamHeld && this.roamBlend > 0 && this.roamBlend < 1) {
+        const ease = 1 - Math.exp(-1.1 * dt);
+        this.zoom += (1 - this.zoom) * ease;
+        this.panX += (0 - this.panX) * ease;
+        this.panY += (0 - this.panY) * ease;
+      }
+      const pose = this.director.update(dt * this.roamBlend, this.latestFrame, 'viewing', aspect);
       const cineDamp = 1 - Math.exp(-5.0 * dt);
       this.currentFov += (pose.fov - this.currentFov) * cineDamp;
       const targetUp = pose.up ?? { x: 0, y: 1, z: 0 };
