@@ -43,6 +43,13 @@ const LEVEL_SHOTS: Record<number,string[]> = {
   5:['earth-night-cities','earth-orbital-sunrise','earth-limb-glide','earth-closeup-pullback','earth-aurora-dawn','earth-polar-aurora','moon-earthrise'],
   6:['earth-night-cities','earth-orbital-sunrise','earth-limb-glide','earth-closeup-pullback','earth-aurora-dawn','earth-polar-aurora','moon-earthrise','saturn-backlit-rings','saturn-ring-skim','jupiter-from-moon','mars-twilight-horizon','mercury-venus-crescent','ice-giants-solitude'],
 };
+const EMBED_LABELS: Record<string,string> = {
+  'earth-orbital-sunrise':'・日出','earth-aurora-dawn':'・極光','earth-polar-aurora':'・極光',
+  'earth-limb-glide':'・地球','earth-night-cities':'・地球','earth-closeup-pullback':'・地球',
+  'moon-earthrise':'・月球','saturn-backlit-rings':'・土星','saturn-ring-skim':'・土星',
+  'jupiter-from-moon':'・木星','mars-twilight-horizon':'・火星','mercury-venus-crescent':'・金星',
+  'ice-giants-solitude':'・海王星','sun-coronal-majesty':'・太陽','solar-cosmos-vista':'・太陽系',
+};
 export class ScreenSaverEngine {
   private readonly timeEngine = new TimeEngine();
   private readonly renderer: THREE.WebGLRenderer;
@@ -201,7 +208,7 @@ export class ScreenSaverEngine {
 
   private applyActiveQualityProfile(focusBody: BodyId | null): void {
     const profile = this.qualityManager.getProfile();
-    const effectiveDpr = this.embedOpts && !this.interactive ? Math.min(1, this.qualityManager.getEffectivePixelRatio()) : this.qualityManager.getEffectivePixelRatio();
+    const effectiveDpr = this.embedOpts && !this.interactive ? Math.min(2, window.devicePixelRatio || 1) : this.qualityManager.getEffectivePixelRatio();
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
 
@@ -338,7 +345,7 @@ export class ScreenSaverEngine {
       if (this.embedOpts?.onScene) {
         const info = this.director.getActiveSceneInfo();
         const prog = this.director.getShotProgress();
-        if (info) this.embedOpts.onScene(info.titleZh, prog > 0.12 && prog < 0.92);
+        if (info) this.embedOpts.onScene(EMBED_LABELS[info.id] ?? '・地球', prog > 0.12 && prog < 0.92);
       }
       const originWorld = pose.target;
       this.camera.up.set(this.currentUp.x, this.currentUp.y, this.currentUp.z);

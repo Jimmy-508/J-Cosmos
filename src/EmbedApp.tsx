@@ -8,6 +8,7 @@ export const EmbedApp: React.FC = () => {
   const [settled, setSettled] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [chromeVisible, setChromeVisible] = useState(false);
+  const [curtain, setCurtain] = useState(true);
   const idleTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -28,6 +29,7 @@ export const EmbedApp: React.FC = () => {
 
     function wake() {
       setChromeVisible(true);
+      window.parent?.postMessage({ type: 'sunrise-wake' }, '*');
       window.clearTimeout(idleTimer.current);
       idleTimer.current = window.setTimeout(() => setChromeVisible(false), 4000);
     }
@@ -45,10 +47,12 @@ export const EmbedApp: React.FC = () => {
     window.addEventListener('pointerdown', wake);
     window.addEventListener('mousemove', wake);
     window.parent?.postMessage({ type: 'embed-ready' }, '*');
+    const curtainTimer = window.setTimeout(() => setCurtain(false), 2800);
     return () => {
       window.removeEventListener('message', onMessage);
       window.removeEventListener('pointerdown', wake);
       window.removeEventListener('mousemove', wake);
+      window.clearTimeout(curtainTimer);
       engine.dispose();
     };
   }, []);
@@ -59,12 +63,25 @@ export const EmbedApp: React.FC = () => {
       <div
         style={{
           position: 'absolute', left: 14, bottom: 12, color: 'rgba(255,255,255,.92)',
-          fontFamily: "'Noto Serif TC', serif", fontSize: 15, letterSpacing: '.18em',
+          fontFamily: "'Noto Serif TC', serif", fontSize: 14, letterSpacing: '.32em', fontWeight: 300,
           textShadow: '0 1px 12px rgba(0,0,0,.8)', opacity: settled ? 1 : 0,
           transition: 'opacity .8s ease', pointerEvents: 'none',
         }}
       >
         {label}
+      </div>
+      <div aria-hidden style={{
+        position:'absolute', inset:0, background:'radial-gradient(ellipse at 50% 62%, #0a1226 0%, #020309 62%)',
+        opacity: curtain ? 1 : 0, transition:'opacity 1.1s ease', pointerEvents:'none',
+        display:'flex', alignItems:'center', justifyContent:'center',
+      }}>
+        <style>{`@keyframes embed-breathe{0%,100%{opacity:.25;transform:scale(1)}50%{opacity:.9;transform:scale(1.35)}}
+        @keyframes embed-drift{from{transform:translateY(6px)}to{transform:translateY(-6px)}}`}</style>
+        <div style={{position:'relative',width:120,height:120,animation:'embed-drift 5s ease-in-out infinite alternate'}}>
+          {[[60,58,3],[34,40,2],[86,36,2],[24,78,1.6],[96,80,1.6],[52,18,1.4],[74,98,1.4]].map(([x,y,r],i)=>(
+            <span key={i} style={{position:'absolute',left:x,top:y,width:r,height:r,borderRadius:999,background:'#dfe9ff',boxShadow:'0 0 12px 2px rgba(160,190,255,.55)',animation:`embed-breathe ${2.6+i*0.35}s ease-in-out ${i*0.3}s infinite`}}/>
+          ))}
+        </div>
       </div>
       {fullscreen && (
         <button
