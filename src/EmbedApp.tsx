@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ScreenSaverEngine } from './engine/ScreenSaverEngine';
 
+const STARS = Array.from({length:110},(_,i)=>{const r=(n:number)=>{const x=Math.sin(i*127.1+n*311.7)*43758.5453;return x-Math.floor(x)};return{x:r(1)*100,y:r(2)*82,r:.8+r(3)*1.5,o:.25+r(4)*.65,d:2.6+r(5)*4.5,delay:r(6)*5}});
+
 export const EmbedApp: React.FC = () => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<ScreenSaverEngine | null>(null);
@@ -60,27 +62,48 @@ export const EmbedApp: React.FC = () => {
   return (
     <div style={{ position: 'fixed', inset: 0, background: '#020309', overflow: 'hidden' }}>
       <div ref={hostRef} style={{ position: 'absolute', inset: 0 }} />
-      <div
-        style={{
-          position: 'absolute', left: 14, bottom: 12, color: 'rgba(255,255,255,.92)',
-          fontFamily: "'Noto Serif TC', serif", fontSize: 14, letterSpacing: '.32em', fontWeight: 300,
-          textShadow: '0 1px 12px rgba(0,0,0,.8)', opacity: settled ? 1 : 0,
-          transition: 'opacity .8s ease', pointerEvents: 'none',
-        }}
-      >
-        {label}
+      <div aria-hidden style={{
+        position:'absolute', left:'50%', bottom:26, transform:`translateX(-50%) translateY(${settled?0:6}px)`,
+        display:'flex', flexDirection:'column', alignItems:'center', gap:9,
+        opacity: settled && !curtain ? 1 : 0, transition:'opacity 1s ease, transform 1s ease', pointerEvents:'none',
+      }}>
+        <span style={{width:4,height:4,borderRadius:999,background:'#f3e2b8',boxShadow:'0 0 10px 2px rgba(243,210,150,.75), 0 0 26px 6px rgba(243,210,150,.28)'}}/>
+        <span style={{
+          color:'#f6ecd7', fontFamily:"'Noto Serif TC', serif", fontSize:17, fontWeight:400,
+          letterSpacing:'.5em', paddingLeft:'.5em', lineHeight:1.2,
+          textShadow:'0 1px 14px rgba(0,0,0,.85), 0 0 30px rgba(0,0,0,.5)',
+        }}>{label.replace(/^・/,'')}</span>
+        <span style={{width:96,height:1,background:'linear-gradient(90deg, rgba(216,178,106,0) 0%, rgba(232,200,138,.55) 28%, rgba(250,230,185,.95) 50%, rgba(232,200,138,.55) 72%, rgba(216,178,106,0) 100%)'}}/>
       </div>
       <div aria-hidden style={{
-        position:'absolute', inset:0, background:'radial-gradient(ellipse at 50% 62%, #0a1226 0%, #020309 62%)',
-        opacity: curtain ? 1 : 0, transition:'opacity 1.1s ease', pointerEvents:'none',
-        display:'flex', alignItems:'center', justifyContent:'center',
+        position:'absolute', inset:0, overflow:'hidden',
+        background:'radial-gradient(ellipse 120% 90% at 50% 108%, #101a33 0%, #050914 42%, #020309 72%)',
+        opacity: curtain ? 1 : 0, transition:'opacity 1.6s ease', pointerEvents:'none',
       }}>
-        <style>{`@keyframes embed-breathe{0%,100%{opacity:.25;transform:scale(1)}50%{opacity:.9;transform:scale(1.35)}}
-        @keyframes embed-drift{from{transform:translateY(6px)}to{transform:translateY(-6px)}}`}</style>
-        <div style={{position:'relative',width:120,height:120,animation:'embed-drift 5s ease-in-out infinite alternate'}}>
-          {[[60,58,3],[34,40,2],[86,36,2],[24,78,1.6],[96,80,1.6],[52,18,1.4],[74,98,1.4]].map(([x,y,r],i)=>(
-            <span key={i} style={{position:'absolute',left:x,top:y,width:r,height:r,borderRadius:999,background:'#dfe9ff',boxShadow:'0 0 12px 2px rgba(160,190,255,.55)',animation:`embed-breathe ${2.6+i*0.35}s ease-in-out ${i*0.3}s infinite`}}/>
+        <style>{`
+          @keyframes embed-twinkle{0%,100%{opacity:var(--o)}50%{opacity:calc(var(--o)*.25)}}
+          @keyframes embed-star-drift{from{transform:translate3d(0,0,0)}to{transform:translate3d(-14px,-22px,0)}}
+          @keyframes embed-arc-rise{from{transform:translateX(-50%) translateY(46px);opacity:.35}to{transform:translateX(-50%) translateY(0);opacity:1}}
+          @keyframes embed-glow-breathe{0%,100%{opacity:.55;transform:translateX(-50%) scale(1)}50%{opacity:.95;transform:translateX(-50%) scale(1.12)}}
+          @keyframes embed-line-pulse{0%,100%{opacity:.35;transform:scaleX(.72)}50%{opacity:1;transform:scaleX(1)}}
+          @keyframes embed-dot-pulse{0%,100%{opacity:.5}50%{opacity:1}}
+        `}</style>
+        <div style={{position:'absolute',inset:-40,animation:'embed-star-drift 26s ease-in-out infinite alternate'}}>
+          {STARS.map((st,i)=>(
+            <span key={i} style={{position:'absolute',left:`${st.x}%`,top:`${st.y}%`,width:st.r,height:st.r,borderRadius:999,background:'#e8eeff',boxShadow:st.r>1.4?'0 0 6px 1px rgba(190,210,255,.5)':'none',['--o' as string]:st.o,opacity:st.o,animation:`embed-twinkle ${st.d}s ease-in-out ${st.delay}s infinite`} as React.CSSProperties}/>
           ))}
+        </div>
+        <div style={{position:'absolute',left:'50%',bottom:'-38%',width:'130%',aspectRatio:'1',borderRadius:'50%',
+          background:'radial-gradient(circle at 50% 0%, rgba(255,214,150,.20) 0%, rgba(255,190,120,.07) 26%, rgba(0,0,0,0) 52%)',
+          animation:'embed-glow-breathe 5.5s ease-in-out infinite'}}/>
+        <div style={{position:'absolute',left:'50%',bottom:'-118%',width:'150%',aspectRatio:'1',borderRadius:'50%',
+          borderTop:'1px solid rgba(255,222,168,.85)',
+          boxShadow:'0 -1px 18px rgba(255,205,140,.45), 0 -14px 44px rgba(255,190,120,.16), inset 0 30px 60px rgba(10,18,38,.9)',
+          background:'radial-gradient(circle at 50% 0%, rgba(16,26,51,.0) 0%, rgba(4,7,17,.92) 30%)',
+          animation:'embed-arc-rise 4.2s cubic-bezier(.22,.8,.3,1) both'}}/>
+        <div style={{position:'absolute',left:0,right:0,bottom:'21%',display:'flex',flexDirection:'column',alignItems:'center',gap:14}}>
+          <span style={{width:4,height:4,borderRadius:999,background:'#f3e2b8',boxShadow:'0 0 12px 3px rgba(243,210,150,.7)',animation:'embed-dot-pulse 2.8s ease-in-out infinite'}}/>
+          <span style={{width:120,height:1,background:'linear-gradient(90deg, rgba(216,178,106,0), rgba(250,230,185,.95) 50%, rgba(216,178,106,0))',animation:'embed-line-pulse 2.8s ease-in-out infinite'}}/>
         </div>
       </div>
       {fullscreen && (
