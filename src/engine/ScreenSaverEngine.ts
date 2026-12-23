@@ -3,7 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { BODY_ORDER } from '../data/bodies';
+import { BODIES, BODY_ORDER } from '../data/bodies';
 import type { BodyId } from '../types/cosmos';
 import { TextureManager } from './assets/TextureManager';
 import {
@@ -104,10 +104,45 @@ export class ScreenSaverEngine {
   private warpCanvas: HTMLCanvasElement | null = null;
   private warpStars: { a:number; r:number; s:number }[] = [];
   private roamHoldUntil = 0; private roamBlend = 1;
+  // 手動全景/行星模式（Lv7+ 捏小切全景、全景點行星飛過去）
+  private manualMode: 'roam'|'vista'|'body' = 'roam';
+  private manualBody: BodyId | null = null;
+  private prevBody: BodyId | null = null;
+  private vistaAngle = 0.55;
+  private flight: { t0:number; dur:number; fromCam:THREE.Vector3; fromTarget:THREE.Vector3; toMode:'vista'|'body'|'roam'; toBody:BodyId|null } | null = null;
+  private lastAbsCam = new THREE.Vector3(); private lastAbsTarget = new THREE.Vector3();
+  private level(){ return this.embedOpts ? Math.max(1,Math.min(10,this.embedOpts.level)) : 0; }
+  private bodyUnlocked(id:BodyId){ const lv=this.level(); if(id==='earth')return lv>=1; if(id==='moon')return lv>=5; if(id==='sun')return lv>=7; return lv>=6; }
+  private flyTo(toMode:'vista'|'body'|'roam', toBody:BodyId|null){
+    this.yawVel=0;this.pitchVel=0;this.panVelX=0;this.panVelY=0;this.gesturing=false;this.flyback=null;
+    this.flight={ t0:performance.now(), dur:1500, fromCam:this.lastAbsCam.clone(), fromTarget:this.lastAbsTarget.clone(), toMode, toBody };
+    this.holdRoam();
+  }
+  private manualPose(aspect:number, dt:number): { cam:THREE.Vector3; target:THREE.Vector3 } {
+    const f=this.latestFrame;
+    if(this.manualMode==='vista' || (this.flight&&this.flight.toMode==='vista')){
+      if(!this.flight) this.vistaAngle += dt*0.012;
+      const sun=f.sun.worldPos;
+      const radius=(aspect<0.85?163:118)/Math.max(0.2,this.zoom);
+      const ang=this.vistaAngle+this.orbitYaw;
+      const elev=Math.max(-0.2,Math.min(1.2,0.26+this.orbitPitch));
+      return { cam:new THREE.Vector3(sun.x+Math.cos(ang)*Math.cos(elev)*radius, sun.y+Math.sin(elev)*radius, sun.z+Math.sin(ang)*Math.cos(elev)*radius),
+               target:new THREE.Vector3(sun.x,sun.y,sun.z) };
+    }
+    const id=(this.flight&&this.flight.toMode==='body'?this.flight.toBody:this.manualBody) ?? 'earth';
+    const b=f[id]; const sun=f.sun.worldPos;
+    const dir=new THREE.Vector3(b.worldPos.x-sun.x,0,b.worldPos.z-sun.z);
+    if(dir.lengthSq()<1e-6) dir.set(1,0,0); dir.normalize();
+    const baseAng=Math.atan2(dir.z,dir.x)+this.orbitYaw;
+    const dist=b.worldRadius*(id==='saturn'?7:id==='sun'?4.5:4.6)/Math.max(0.2,this.zoom);
+    const elev=Math.max(-1.2,Math.min(1.2,0.32+this.orbitPitch));
+    return { cam:new THREE.Vector3(b.worldPos.x+Math.cos(baseAng)*Math.cos(elev)*dist, b.worldPos.y+Math.sin(elev)*dist, b.worldPos.z+Math.sin(baseAng)*Math.cos(elev)*dist),
+             target:new THREE.Vector3(b.worldPos.x,b.worldPos.y,b.worldPos.z) };
+  }
   private holdRoam(){ this.roamHoldUntil = performance.now() + 8000; }
   public setPaused(v:boolean){this.paused=v;}
   public setInteractive(v:boolean){this.interactive=v; this.renderer.domElement.style.touchAction = v ? 'none' : 'pan-y'; if(!v)this.resetView(); this.handleResize();}
-  public resetView(){this.flyback=null;this.drawWarp(0);this.zoom=1;this.zoomGoal=1;this.panX=0;this.panY=0;this.orbitYaw=0;this.orbitPitch=0;this.yawVel=0;this.pitchVel=0;this.panVelX=0;this.panVelY=0;this.roamHoldUntil=0;}
+  public resetView(){this.manualMode='roam';this.manualBody=null;this.flight=null;this.solarSystem?.setOrbitsVisible(false);this.flyback=null;this.drawWarp(0);this.zoom=1;this.zoomGoal=1;this.panX=0;this.panY=0;this.orbitYaw=0;this.orbitPitch=0;this.yawVel=0;this.pitchVel=0;this.panVelX=0;this.panVelY=0;this.roamHoldUntil=0;}
   // 雙擊重置：電影式飛回（約1.2秒緩入緩出）＋超空間星線，強度依距離
   public flybackReset(){
     const dist = Math.abs(Math.log(Math.max(0.05,this.zoom))) + Math.hypot(this.panX,this.panY)*1.6 + Math.hypot(this.orbitYaw,this.orbitPitch)*0.55;
@@ -136,6 +171,15 @@ export class ScreenSaverEngine {
     }
   }
   private applyZoomFactor(f:number){
+    if(this.embedOpts && this.level()>=7 && !this.flight){
+      if(f<1 && this.manualMode!=='vista' && this.zoomGoal<=0.46){
+        this.prevBody=this.manualMode==='body'?this.manualBody:(this.director.getFocusedBody()??'earth');
+        this.zoomGoal=1; this.flyTo('vista',null); return;
+      }
+      if(f>1 && this.manualMode==='vista' && this.zoomGoal>=1.55){
+        this.zoomGoal=1; this.flyTo('body',this.prevBody??'earth'); return;
+      }
+    }
     // 0.4x-5x 軟邊界：超出部分以對數阻力壓縮，放開後彈回（橡皮筋）
     const lo=Math.log(0.4), hi=Math.log(5);
     let l=Math.log(this.zoomGoal)+Math.log(f);
@@ -242,21 +286,26 @@ export class ScreenSaverEngine {
     }
     this.startLoop();
   }
+  private doubleTapReset(){
+    if(this.manualMode==='body' && this.level()>=7){ this.flyTo('vista',null); return; }
+    if(this.manualMode==='vista'){ this.manualMode='roam'; this.manualBody=null; this.solarSystem.setOrbitsVisible(false); this.flybackReset(); return; }
+    this.flybackReset();
+  }
   private attachGestures(): void {
     const el = this.renderer.domElement;
     el.style.touchAction = 'pan-y';
     const PITCH_MAX = 80 * Math.PI / 180;
-    let lastX=0,lastY=0,lastT=0,dragging=false,pinchDist=0,pinchMidX=0,pinchMidY=0,lastTap=0;
+    let lastX=0,lastY=0,lastT=0,dragging=false,pinchDist=0,pinchMidX=0,pinchMidY=0,lastTap=0,downX=0,downY=0,downT=0;
     const pointers = new Set<number>();
     el.addEventListener('pointerdown',e=>{
       if(!this.interactive)return;
       if(this.flyback && performance.now()-this.flyback.t0>350){ this.flyback=null; this.drawWarp(0); }
       this.holdRoam(); pointers.add(e.pointerId);
       const now=performance.now();
-      if(pointers.size===1 && now-lastTap<320){ this.flybackReset(); lastTap=0; dragging=false; return; }
+      if(pointers.size===1 && now-lastTap<320){ lastTap=0; dragging=false; this.doubleTapReset(); return; }
       lastTap=now;
       if(pointers.size>1){ dragging=false; return; }
-      dragging=true; this.gesturing=true;
+      dragging=true; this.gesturing=true; downX=e.clientX; downY=e.clientY; downT=now;
       this.yawVel=0; this.pitchVel=0; this.panVelX=0; this.panVelY=0;
       lastX=e.clientX; lastY=e.clientY; lastT=now;
     });
@@ -274,6 +323,21 @@ export class ScreenSaverEngine {
       lastX=e.clientX; lastY=e.clientY; lastT=now;
     });
     const endPointer=(e:PointerEvent)=>{
+      // 全景中輕點行星：已解鎖才飛過去，未解鎖完全沒反應（不提示）
+      if(this.interactive && this.manualMode==='vista' && !this.flight && e.type==='pointerup'
+         && performance.now()-downT<350 && Math.hypot(e.clientX-downX,e.clientY-downY)<9){
+        const rect=el.getBoundingClientRect();
+        let best:BodyId|null=null, bestD=44;
+        for(const id of BODY_ORDER){
+          if(id==='io'||id==='europa'||id==='ganymede'||id==='callisto') continue;
+          const pos=this.solarSystem.nodes[id].root.position.clone().project(this.camera);
+          if(pos.z>1) continue;
+          const sx=rect.left+(pos.x*0.5+0.5)*rect.width, sy=rect.top+(-pos.y*0.5+0.5)*rect.height;
+          const d=Math.hypot(e.clientX-sx,e.clientY-sy);
+          if(d<bestD){bestD=d;best=id;}
+        }
+        if(best && this.bodyUnlocked(best)){ this.prevBody=best; this.flyTo('body',best); }
+      }
       pointers.delete(e.pointerId);
       if(pointers.size===0){ dragging=false; this.gesturing=false; }
       this.holdRoam();
@@ -296,7 +360,7 @@ export class ScreenSaverEngine {
       pinchDist=d; pinchMidX=mx; pinchMidY=my;
     },{passive:false});
     el.addEventListener('touchend',e=>{pinchDist=0; if(e.touches.length===0)this.gesturing=false; this.holdRoam();});
-    el.addEventListener('dblclick',()=>{if(this.interactive)this.flybackReset();});
+    el.addEventListener('dblclick',()=>{if(this.interactive)this.doubleTapReset();});
   }
 
   private applyActiveQualityProfile(focusBody: BodyId | null): void {
@@ -452,13 +516,13 @@ export class ScreenSaverEngine {
       }
       this.zoom += (this.zoomGoal - this.zoom) * (1 - Math.exp(-14 * dt));
       // 漫遊恢復：視角偏移緩慢消退平順銜接，不硬拉回
-      if (!roamHeld && this.roamBlend > 0 && !this.flyback) {
+      if (!roamHeld && this.roamBlend > 0 && !this.flyback && this.manualMode==='roam' && !this.flight) {
         const fade = Math.exp(-0.14 * dt * this.roamBlend);
         this.orbitYaw *= fade; this.orbitPitch *= fade;
         this.panX *= fade; this.panY *= fade;
         this.zoomGoal += (1 - this.zoomGoal) * (1 - Math.exp(-0.14 * dt * this.roamBlend));
       }
-      const pose = this.director.update(dt * this.roamBlend, this.latestFrame, 'viewing', aspect);
+      const pose = this.director.update(this.manualMode!=='roam'||this.flight ? 0 : dt * this.roamBlend, this.latestFrame, 'viewing', aspect);
       const cineDamp = 1 - Math.exp(-5.0 * dt);
       this.currentFov += (pose.fov - this.currentFov) * cineDamp;
       const targetUp = pose.up ?? { x: 0, y: 1, z: 0 };
@@ -476,11 +540,16 @@ export class ScreenSaverEngine {
       }
 
       if (this.embedOpts?.onScene) {
-        const info = this.director.getActiveSceneInfo();
-        const prog = this.director.getShotProgress();
-        if (info) this.embedOpts.onScene(EMBED_LABELS[info.id] ?? '・地球', prog > 0.12 && prog < 0.92);
+        if (this.flight) this.embedOpts.onScene('', false);
+        else if (this.manualMode==='vista') this.embedOpts.onScene('・太陽系', true);
+        else if (this.manualMode==='body' && this.manualBody) this.embedOpts.onScene('・'+BODIES[this.manualBody].nameZh, true);
+        else {
+          const info = this.director.getActiveSceneInfo();
+          const prog = this.director.getShotProgress();
+          if (info) this.embedOpts.onScene(EMBED_LABELS[info.id] ?? '・地球', prog > 0.12 && prog < 0.92);
+        }
       }
-      const originWorld = pose.target;
+      let originWorld = pose.target;
       this.camera.up.set(this.currentUp.x, this.currentUp.y, this.currentUp.z);
       this.camera.position.set(
         (pose.cam.x - originWorld.x) / this.zoom,
@@ -507,6 +576,45 @@ export class ScreenSaverEngine {
       }
       this.camera.lookAt(lookTarget);
       this.camera.updateMatrixWorld();
+      // 手動全景/行星與星線飛行覆寫鏡頭
+      if (this.embedOpts && (this.manualMode!=='roam' || this.flight)) {
+        this.holdRoam();
+        const dest = this.manualPose(aspect, dt);
+        let absCam = dest.cam, absTarget = dest.target;
+        if (this.flight) {
+          const fl=this.flight, t=Math.min(1,(nowPerf-fl.t0)/fl.dur);
+          const e=t*t*t*(t*(t*6-15)+10);
+          absCam = fl.fromCam.clone().lerp(dest.cam, e);
+          absTarget = fl.fromTarget.clone().lerp(dest.target, e);
+          if(this.warpCanvas){
+            const dpr=Math.min(2,window.devicePixelRatio||1);
+            const cw=Math.max(1,Math.floor(this.container.clientWidth*dpr)), ch=Math.max(1,Math.floor(this.container.clientHeight*dpr));
+            if(this.warpCanvas.width!==cw||this.warpCanvas.height!==ch){this.warpCanvas.width=cw;this.warpCanvas.height=ch;}
+          }
+          this.drawWarp(Math.sin(Math.PI*t)*0.95);
+          if (t>=1) {
+            this.manualMode = fl.toMode; this.manualBody = fl.toBody; this.flight=null; this.drawWarp(0);
+            this.zoom=1; this.zoomGoal=1; this.panX=0; this.panY=0; this.orbitYaw=0; this.orbitPitch=0;
+            this.solarSystem.setOrbitsVisible(this.manualMode==='vista');
+          }
+        }
+        originWorld = { x:absTarget.x, y:absTarget.y, z:absTarget.z };
+        this.camera.position.copy(absCam).sub(absTarget);
+        const lt = new THREE.Vector3(0,0,0);
+        if (!this.flight && (this.panX || this.panY)) {
+          const dist=this.camera.position.length();
+          const right=new THREE.Vector3().crossVectors(this.camera.up,this.camera.position).normalize();
+          const upv=new THREE.Vector3().crossVectors(this.camera.position,right).normalize();
+          const shift=new THREE.Vector3().addScaledVector(right,-this.panX*dist).addScaledVector(upv,this.panY*dist);
+          this.camera.position.add(shift); lt.add(shift);
+        }
+        this.camera.lookAt(lt);
+        this.camera.updateMatrixWorld();
+        this.lastAbsCam.copy(absCam); this.lastAbsTarget.copy(absTarget);
+      } else {
+        this.lastAbsCam.set(pose.cam.x,pose.cam.y,pose.cam.z);
+        this.lastAbsTarget.set(pose.target.x,pose.target.y,pose.target.z);
+      }
 
       const elapsedSec = (nowPerf - this.startPerfMs) / 1000;
       this.solarSystem.update(
