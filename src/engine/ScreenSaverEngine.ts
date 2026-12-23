@@ -560,8 +560,11 @@ export class ScreenSaverEngine {
             fl.dur=Math.max(3000, Math.min(4200, 2900 + Math.log10(ratio)*700));
           }
           const t=Math.min(1,(nowPerf-fl.t0)/fl.dur);
-          const e=t*t*t*(t*(t*6-15)+10); // smootherstep 緩入緩出
-          absTarget=fl.fromTarget.clone().lerp(dest.target,e);
+          const smooth=(x:number)=>{x=Math.max(0,Math.min(1,x));return x*x*x*(x*(x*6-15)+10);};
+          // 電影長鏡頭：視線先自然轉移（略領先），相機隨後順順推軌跟上
+          const eTarget=smooth(t*1.12);
+          const e=smooth((t-0.07)/0.93);
+          absTarget=fl.fromTarget.clone().lerp(dest.target,eTarget);
           const fromOff=fl.fromCam.clone().sub(fl.fromTarget);
           const toOff=dest.cam.clone().sub(dest.target);
           const fromDist=Math.max(1e-4,fromOff.length()), toDist=Math.max(1e-4,toOff.length());
@@ -572,7 +575,7 @@ export class ScreenSaverEngine {
           // 輕微弧度：中段緩緩抬升，幅度克制
           off.y += Math.sin(Math.PI*e)*dist*0.045;
           absCam=absTarget.clone().add(off);
-          this.flightFovBoost=Math.sin(Math.PI*t)*1.6;
+          this.flightFovBoost=Math.sin(Math.PI*t)*1.2;
           if (t>=1) {
             this.manualMode = fl.toMode; this.manualBody = fl.toBody; this.flight=null; this.flightFovBoost=0;
             this.zoom=1; this.zoomGoal=1; this.panX=0; this.panY=0; this.orbitYaw=0; this.orbitPitch=0;
