@@ -10,6 +10,7 @@ export const EmbedApp: React.FC = () => {
   const [label, setLabel] = useState('');
   const [settled, setSettled] = useState(false);
   const [labelVisible, setLabelVisible] = useState(false);
+  const [labelFade, setLabelFade] = useState<'in' | 'out' | 'none'>('none');
   const [displayLabel, setDisplayLabel] = useState('');
   const [fullscreen, setFullscreen] = useState(false);
   const [chromeVisible, setChromeVisible] = useState(false);
@@ -77,9 +78,12 @@ export const EmbedApp: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (!settled || !label) { setLabelVisible(false); return; }
+    // 模式切換（transition 送空標籤）：瞬間隱藏防閃現，不播淡出
+    if (!label) { setLabelFade('none'); setLabelVisible(false); return; }
+    // 未到位：溫和淡出，displayLabel 凍結舊字不換，避免新字被淡出演給人看
+    if (!settled) { setLabelFade('out'); setLabelVisible(false); return; }
     setDisplayLabel(label);
-    const raf = requestAnimationFrame(() => setLabelVisible(true));
+    const raf = requestAnimationFrame(() => { setLabelFade('in'); setLabelVisible(true); });
     return () => cancelAnimationFrame(raf);
   }, [settled, label]);
 
@@ -89,7 +93,7 @@ export const EmbedApp: React.FC = () => {
       <div aria-hidden style={{
         position:'absolute', left:'50%', bottom:26, transform:`translateX(-50%) translateY(${labelVisible?0:6}px)`,
         display:'flex', flexDirection:'column', alignItems:'center', gap:9,
-        opacity: labelVisible && !curtain ? 1 : 0, transition: labelVisible ? 'opacity .3s ease, transform .3s ease' : 'none', pointerEvents:'none',
+        opacity: labelVisible && !curtain ? 1 : 0, transition: labelFade === 'in' ? 'opacity .9s cubic-bezier(.22,.61,.36,1), transform .9s cubic-bezier(.22,.61,.36,1)' : labelFade === 'out' ? 'opacity .7s cubic-bezier(.22,.61,.36,1), transform .7s cubic-bezier(.22,.61,.36,1)' : 'none', pointerEvents:'none',
       }}>
         <span style={{width:4,height:4,borderRadius:999,background:'#f3e2b8',boxShadow:'0 0 10px 2px rgba(243,210,150,.75), 0 0 26px 6px rgba(243,210,150,.28)'}}/>
         <span style={{
