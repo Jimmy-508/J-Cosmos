@@ -146,7 +146,7 @@ export const EmbedApp: React.FC = () => {
           aria-label="離開全螢幕"
           onClick={() => window.parent?.postMessage({ type: 'sunrise-exit-fullscreen' }, '*')}
           style={{
-            position: 'absolute', top: 12, right: 12, width: 36, height: 36, borderRadius: 999,
+            position: 'absolute', top: 'calc(12px + env(safe-area-inset-top, 0px))', right: 12, width: 36, height: 36, borderRadius: 999,
             border: '1px solid rgba(255,255,255,.35)', background: 'rgba(10,16,28,.45)',
             color: '#fff', cursor: 'pointer', opacity: chromeVisible ? 1 : 0,
             pointerEvents: chromeVisible ? 'auto' : 'none', transition: 'opacity .6s ease',
