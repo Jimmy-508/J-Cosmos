@@ -1392,10 +1392,16 @@ export class CinematicDirector {
 
   private pickNextShotIndex(): number {
     if (this.allowedShotIds) {
-      const allowed = CINEMATIC_SHOTS.map((sh,i)=>i).filter(i=>this.allowedShotIds!.has(CINEMATIC_SHOTS[i].id) && i!==this.currentShotIndex);
-      if (allowed.length) {
-        const fresh = allowed.filter(i=>!this.recentHistory.slice(-2).includes(i));
-        const pool = fresh.length?fresh:allowed;
+      const inSet = CINEMATIC_SHOTS.map((sh,i)=>i).filter(i=>this.allowedShotIds!.has(CINEMATIC_SHOTS[i].id));
+      if (inSet.length) {
+        // Never fall through to the unrestricted pool while a restriction is
+        // active: when the only allowed shot is the one currently playing
+        // (e.g. embed level 1 has a single shot), repeat it instead of
+        // escaping to the full repertoire.
+        const others = inSet.filter(i=>i!==this.currentShotIndex);
+        const base = others.length ? others : inSet;
+        const fresh = base.filter(i=>!this.recentHistory.slice(-2).includes(i));
+        const pool = fresh.length?fresh:base;
         return pool[Math.floor(Math.random()*pool.length)];
       }
     }
