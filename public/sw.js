@@ -1,6 +1,7 @@
 /* J-Cosmos V1.2 Offline-First Versioned Service Worker */
 const CACHE_PREFIX = 'j-cosmos-cache-';
 const BUILD_VERSION = '__JCOSMOS_BUILD_VERSION__';
+const DISPLAY_VERSION = '__JCOSMOS_DISPLAY_VERSION__';
 const CACHE_NAME = CACHE_PREFIX + BUILD_VERSION;
 
 async function broadcast(payload) {
@@ -47,7 +48,7 @@ async function precacheAll() {
     loaded: 0,
     total,
     percent: 0,
-    cacheVersion: BUILD_VERSION,
+    cacheVersion: DISPLAY_VERSION,
   });
 
   // Fetch & cache in polite batches of 4 so UI stays responsive and progress updates smoothly
@@ -76,7 +77,7 @@ async function precacheAll() {
             loaded,
             total,
             percent,
-            cacheVersion: BUILD_VERSION,
+            cacheVersion: DISPLAY_VERSION,
           });
         }
       }),
@@ -89,7 +90,7 @@ async function precacheAll() {
     loaded: total,
     total,
     percent: 100,
-    cacheVersion: BUILD_VERSION,
+    cacheVersion: DISPLAY_VERSION,
   });
 }
 
@@ -115,7 +116,7 @@ self.addEventListener('activate', (event) => {
         loaded: 1,
         total: 1,
         percent: 100,
-        cacheVersion: BUILD_VERSION,
+        cacheVersion: DISPLAY_VERSION,
       });
     })(),
   );
@@ -137,7 +138,7 @@ self.addEventListener('message', (event) => {
           loaded: keys.length,
           total: keys.length,
           percent: ready ? 100 : 0,
-          cacheVersion: BUILD_VERSION,
+          cacheVersion: DISPLAY_VERSION,
         };
         if (source && 'postMessage' in source) {
           source.postMessage(msg);

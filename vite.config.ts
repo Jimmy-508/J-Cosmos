@@ -83,23 +83,29 @@ function jCosmosTargetPlugin(): Plugin {
       walk(distDir);
       const shortHash = hash.digest('hex').slice(0, 10);
       const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8')) as { version?: string };
-      const version = `v${pkg.version ?? '2.0.0'}-${shortHash}`;
+      // Display version: human-readable only (e.g. "v2.0.2") — the only version string
+      // ever shown in the UI or written to user-facing files.
+      const displayVersion = `v${pkg.version ?? '2.0.0'}`;
+      // Build version: internal cache-busting token for the SW CACHE_NAME only.
+      // Never reported to the UI.
+      const buildVersion = `${displayVersion}-${shortHash}`;
 
       fs.writeFileSync(
         path.join(distDir, 'precache-manifest.json'),
-        JSON.stringify({ version, essential: Array.from(new Set(essential)), ultra }, null, 2),
+        JSON.stringify({ version: displayVersion, essential: Array.from(new Set(essential)), ultra }, null, 2),
       );
 
       const swPath = path.join(distDir, 'sw.js');
       if (fs.existsSync(swPath)) {
         const swContent = fs
           .readFileSync(swPath, 'utf8')
-          .replace(/__JCOSMOS_BUILD_VERSION__/g, version);
+          .replace(/__JCOSMOS_BUILD_VERSION__/g, buildVersion)
+          .replace(/__JCOSMOS_DISPLAY_VERSION__/g, displayVersion);
         fs.writeFileSync(swPath, swContent);
       }
 
       console.log(
-        `[j-cosmos-pwa] Generated precache-manifest.json (${version}, ${essential.length} essential + ${ultra.length} ultra assets)`,
+        `[j-cosmos-pwa] Generated precache-manifest.json (${displayVersion}, build ${buildVersion}, ${essential.length} essential + ${ultra.length} ultra assets)`,
       );
     },
   };
