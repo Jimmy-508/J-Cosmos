@@ -13,6 +13,7 @@ export const EmbedApp: React.FC = () => {
   const [labelFade, setLabelFade] = useState<'in' | 'out' | 'none'>('none');
   const [displayLabel, setDisplayLabel] = useState('');
   const [fullscreen, setFullscreen] = useState(false);
+  const [hostChrome, setHostChrome] = useState(false);
   const [navLift, setNavLift] = useState(0);
   const [chromeVisible, setChromeVisible] = useState(false);
   const [curtain, setCurtain] = useState(true);
@@ -22,6 +23,9 @@ export const EmbedApp: React.FC = () => {
     const params = new URLSearchParams(window.location.search);
     const level = Math.max(1, Math.min(10, Number(params.get('level') ?? 1) || 1));
     const aurora = params.get('aurora');
+    // 宿主自備全螢幕離開控制時（hostchrome=1，如 JLS 觀景窗），embed 不再疊自己的 ✕；
+    // 無此參數的獨立 embed 用法維持原行為（含 safe-area 頂部偏移）。
+    setHostChrome(params.get('hostchrome') === '1');
     const host = hostRef.current;
     if (!host) return;
     const settings: AppSettings = {
@@ -140,7 +144,7 @@ export const EmbedApp: React.FC = () => {
           <span style={{width:120,height:1,background:'linear-gradient(90deg, rgba(216,178,106,0), rgba(250,230,185,.95) 50%, rgba(216,178,106,0))',animation:'embed-line-pulse 2.8s ease-in-out infinite'}}/>
         </div>
       </div>
-      {fullscreen && (
+      {fullscreen && !hostChrome && (
         <button
           type="button"
           aria-label="離開全螢幕"
