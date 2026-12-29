@@ -112,6 +112,8 @@ export class CosmosEngine {
   private lastUiSyncMs = 0;
   private lastReportedFocus: BodyId | null = 'earth';
   private lastPrewarmedBody: BodyId | null = null;
+  private embedPreheatTimers: number[] = [];
+  private compileSweepHandle: number | null = null;
   private smoothedClockLum = 0;
   private fastSunVis = 0;
   private irisAdaptedVis = 0;
@@ -310,6 +312,7 @@ export class CosmosEngine {
     if (this.embedOpts) { this.idleDetector.enterIdleSilently(true); this.callbacks.onIdleStateChange(true); }
     this.qualityManager = new AdaptiveQualityManager(this.settings.quality, this.settings.fpsLimit);
     this.applyActiveQualityProfile();
+    this.scheduleEmbedUltraPreheat();
     this.audio.configure(this.settings.audio.enabled, this.settings.audio.volume);
 
     // Query real GPU renderer info once (null if browser blocks WEBGL_debug_renderer_info — NEVER faked!)
@@ -333,6 +336,10 @@ export class CosmosEngine {
     } catch {
       // Ignore compile hint failure on restricted WebGL contexts
     }
+    // One extra compile sweep on an idle slice shortly after the loop starts:
+    // catches any program the startup pass could not see yet, so its link cost
+    // lands in the entry window instead of on a later scene transition.
+    this.scheduleCompileSweep();
 
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('orientationchange', this.handleResize);
@@ -549,6 +556,58 @@ export class CosmosEngine {
     const hits = this.raycaster.intersectObjects(this.solarSystem.hitMeshes, false);
     if (hits.length === 0) {
       this.resetView();
+    }
+  }
+
+  /**
+   * Embed-only 8K pre-heat: the Earth hero set is already requested by the
+   * initial applyQuality (Earth is the entry focus), but the Moon's 8K upgrade
+   * previously waited for the ~6.5s Auto-Roam pre-warm ahead of the
+   * moon-earthrise shot — far too late for a multi-MB download + decode +
+   * GPU upload + mipmap chain, which then landed mid-shot as a giant stall
+   * (worst on desktop browsers, where Ultra textures are allowed).
+   * Pull the Moon upgrade into the entry curtain window instead. The load is
+   * fully async, so frame one is never blocked; quality stays Ultra (8K kept).
+   */
+  private scheduleEmbedUltraPreheat(): void {
+    if (!this.embedOpts) return;
+    const profile = this.qualityManager.getProfile();
+    if (profile.tier !== 'ultra' || !profile.allowUltraTextures) return;
+    const timer = window.setTimeout(() => {
+      if (this.disposed) return;
+      // moon-earthrise unlocks at embed level 5 — only pre-heat where the
+      // shot (and its mid-roam stall) can actually occur. prewarmUltraUpgrade
+      // also forces the GPU upload on arrival: the Moon is frustum-culled
+      // during the Earth shots, so a download alone would still leave its
+      // decode + upload + mipmap cost for its first visible frame.
+      if (this.embedLevel() >= 5) {
+        this.textures.prewarmUltraUpgrade('moon', profile.tier, true);
+      }
+    }, 600);
+    this.embedPreheatTimers.push(timer);
+  }
+
+  /** Schedules a single idle-time shader compile sweep (see constructor). */
+  private scheduleCompileSweep(): void {
+    const run = () => {
+      this.compileSweepHandle = null;
+      if (this.disposed) return;
+      try {
+        this.renderer.compile(this.scene, this.camera);
+        this.renderer.compile(this.lensFlare.overlayScene, this.lensFlare.overlayCamera);
+      } catch {
+        // Ignore compile hint failure on restricted WebGL contexts
+      }
+    };
+    const ric = (
+      window as unknown as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      }
+    ).requestIdleCallback;
+    if (typeof ric === 'function') {
+      this.compileSweepHandle = ric(run, { timeout: 4000 });
+    } else {
+      this.compileSweepHandle = window.setTimeout(run, 1200);
     }
   }
 
@@ -826,6 +885,13 @@ export class CosmosEngine {
           if (upcoming && upcoming !== this.lastPrewarmedBody) {
             this.lastPrewarmedBody = upcoming;
             this.solarSystem.applyQuality(profile.tier, upcoming, profile);
+            // Also pre-compile the upcoming scene's shader programs inside the
+            // same pre-warm window so no link cost survives to the transition.
+            try {
+              this.renderer.compile(this.scene, this.camera);
+            } catch {
+              // Ignore compile hint failure on restricted WebGL contexts
+            }
           }
         }
 
@@ -959,6 +1025,18 @@ export class CosmosEngine {
 
   public dispose(): void {
     this.disposed = true;
+    for (const t of this.embedPreheatTimers) {
+      window.clearTimeout(t);
+    }
+    this.embedPreheatTimers = [];
+    if (this.compileSweepHandle !== null) {
+      window.clearTimeout(this.compileSweepHandle);
+      const cic = (
+        window as unknown as { cancelIdleCallback?: (h: number) => void }
+      ).cancelIdleCallback;
+      if (typeof cic === 'function') cic(this.compileSweepHandle);
+      this.compileSweepHandle = null;
+    }
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
     }

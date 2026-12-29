@@ -665,6 +665,21 @@ export class SolarSystem {
     }
     this.earthAuroraMat.uniforms.uIntensity.value = quality === 'power-saver' ? 0.96 : 1.08;
 
+    // Galilean moon maps are generated lazily in the background (they cost ~half
+    // of the entry CPU budget when built synchronously). This method is invoked
+    // on every focus change AND by the Auto-Roam pre-warm (~6.5s ahead of the
+    // next shot), so keying generation off the focus body lands the work in the
+    // pre-warm window instead of on Jupiter's first close-up frame.
+    if (
+      focusBody === 'jupiter' ||
+      focusBody === 'io' ||
+      focusBody === 'europa' ||
+      focusBody === 'ganymede' ||
+      focusBody === 'callisto'
+    ) {
+      this.textures.prepareGalileanMoons();
+    }
+
     // 8K hero textures load ONLY on Desktop Ultra — keeps mobile VRAM lean & stutter-free!
     if (allowUltra && quality === 'ultra') {
       this.textures.requestUltraUpgrade('milky_way', quality, true);

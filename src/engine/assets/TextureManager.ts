@@ -31,6 +31,14 @@ interface TextureEntry {
   wrapRepeatX?: boolean;
 }
 
+export type GalileanMoonKey = 'io' | 'europa' | 'ganymede' | 'callisto';
+
+const GALILEAN_MOON_KEYS: readonly GalileanMoonKey[] = ['io', 'europa', 'ganymede', 'callisto'];
+
+function isGalileanMoonKey(key: TextureKey): key is GalileanMoonKey {
+  return key === 'io' || key === 'europa' || key === 'ganymede' || key === 'callisto';
+}
+
 const TEX_BASE = `${import.meta.env.BASE_URL}textures/`;
 
 const TEXTURE_MANIFEST: Record<TextureKey, TextureEntry> = {
@@ -66,13 +74,23 @@ const TEXTURE_MANIFEST: Record<TextureKey, TextureEntry> = {
  */
 export class TextureManager {
   private loader = new THREE.TextureLoader();
+  private renderer: THREE.WebGLRenderer;
   private cache = new Map<TextureKey, THREE.Texture>();
   private ultraLoaded = new Set<TextureKey>();
   private loading = new Set<string>();
   private maxAnisotropy = 4;
   private subscribers = new Map<TextureKey, Set<(tex: THREE.Texture) => void>>();
+  /** Ultra upgrades that must also be pushed to the GPU the moment they arrive. */
+  private prewarmUltraKeys = new Set<TextureKey>();
+  /** Galilean moon maps whose real procedural texture has been generated. */
+  private proceduralReady = new Set<GalileanMoonKey>();
+  /** Galilean moon maps queued for background generation (one per idle slice). */
+  private proceduralQueue: GalileanMoonKey[] = [];
+  private proceduralHandle: number | null = null;
+  private proceduralHandleIsIdle = false;
 
   constructor(renderer: THREE.WebGLRenderer) {
+    this.renderer = renderer;
     this.maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   }
 
@@ -114,12 +132,15 @@ export class TextureManager {
       return existing;
     }
 
-    // Procedural maps are created synchronously once and cached (returned directly; no pre-init callback needed)
-    if (key === 'io' || key === 'europa' || key === 'ganymede' || key === 'callisto') {
-      const tex = createGalileanMoonTexture(key, 512, 256);
-      tex.anisotropy = this.maxAnisotropy;
-      this.cache.set(key, tex);
-      return tex;
+    // Galilean moon maps are DEFERRED: generating them costs ~half of the entire
+    // entry CPU budget, so acquire() hands out the same placeholder used for
+    // streaming file textures and the real procedural map is generated in the
+    // background (see prepareGalileanMoons) and swapped in via the subscriber
+    // callback — identical lifecycle to an async file texture.
+    if (isGalileanMoonKey(key)) {
+      const placeholder = this.makePlaceholder();
+      this.cache.set(key, placeholder);
+      return placeholder;
     }
     if (key === 'uranus_ring') {
       const tex = createUranusRingTexture();
@@ -128,15 +149,70 @@ export class TextureManager {
     }
 
     // Placeholder 2x2 dark texture until async load finishes
+    const placeholder = this.makePlaceholder();
+    this.cache.set(key, placeholder);
+    this.loadBase(key);
+    return placeholder;
+  }
+
+  private makePlaceholder(): THREE.DataTexture {
     const placeholder = new THREE.DataTexture(
       new Uint8Array([18, 22, 30, 255, 18, 22, 30, 255, 18, 22, 30, 255, 18, 22, 30, 255]),
       2,
       2,
     );
     placeholder.needsUpdate = true;
-    this.cache.set(key, placeholder);
-    this.loadBase(key);
     return placeholder;
+  }
+
+  /**
+   * Schedules background generation of the Galilean moon maps (one texture per
+   * idle slice) so the heavy per-pixel procedural work never lands on the
+   * entry path nor on the frame where Jupiter first fills the screen.
+   * Called from SolarSystem.applyQuality whenever Jupiter or one of its moons
+   * is the current — or pre-warmed upcoming — focus.
+   */
+  public prepareGalileanMoons(): void {
+    for (const key of GALILEAN_MOON_KEYS) {
+      if (this.proceduralReady.has(key) || this.proceduralQueue.includes(key)) continue;
+      // Only generate moons whose placeholder is actually in use.
+      if (!this.cache.has(key)) continue;
+      this.proceduralQueue.push(key);
+    }
+    this.pumpProceduralQueue();
+  }
+
+  private pumpProceduralQueue(): void {
+    if (this.proceduralHandle !== null) return;
+    const key = this.proceduralQueue.shift();
+    if (!key) return;
+
+    const run = () => {
+      this.proceduralHandle = null;
+      const tex = createGalileanMoonTexture(key, 512, 256);
+      tex.anisotropy = this.maxAnisotropy;
+      const prev = this.cache.get(key);
+      this.cache.set(key, tex);
+      this.proceduralReady.add(key);
+      this.notify(key, tex);
+      if (prev && prev !== tex) {
+        prev.dispose();
+      }
+      this.pumpProceduralQueue();
+    };
+
+    const ric = (
+      window as unknown as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      }
+    ).requestIdleCallback;
+    if (typeof ric === 'function') {
+      this.proceduralHandleIsIdle = true;
+      this.proceduralHandle = ric(run, { timeout: 1500 });
+    } else {
+      this.proceduralHandleIsIdle = false;
+      this.proceduralHandle = window.setTimeout(run, 60);
+    }
   }
 
   /**
@@ -164,12 +240,40 @@ export class TextureManager {
         if (prev && prev !== tex) {
           prev.dispose();
         }
+        // Pre-heated targets are pushed to the GPU immediately: a texture that
+        // is only downloaded still pays its decode + upload + mipmap cost on
+        // the first frame that binds it (e.g. the Moon entering the frustum
+        // mid-shot) — initTexture moves that cost to arrival time.
+        if (this.prewarmUltraKeys.delete(key)) {
+          try {
+            this.renderer.initTexture(tex);
+          } catch {
+            // Upload will simply happen on first bind instead.
+          }
+        }
       },
       undefined,
       () => {
         this.loading.delete(tag);
       },
     );
+  }
+
+  /**
+   * Like requestUltraUpgrade, but the texture is also uploaded to the GPU
+   * (decode + texStorage + mipmaps) as soon as it arrives, instead of waiting
+   * for the first frame that happens to bind it.
+   */
+  public prewarmUltraUpgrade(
+    key: TextureKey,
+    quality: ResolvedQuality,
+    allowUltra = quality === 'ultra',
+  ): void {
+    if (!allowUltra || quality !== 'ultra') return;
+    const entry = TEXTURE_MANIFEST[key];
+    if (!entry?.ultraUrl || this.ultraLoaded.has(key)) return;
+    this.prewarmUltraKeys.add(key);
+    this.requestUltraUpgrade(key, quality, allowUltra);
   }
 
   private loadBase(key: TextureKey): void {
@@ -223,6 +327,18 @@ export class TextureManager {
   }
 
   public dispose(): void {
+    if (this.proceduralHandle !== null) {
+      if (this.proceduralHandleIsIdle) {
+        const cic = (
+          window as unknown as { cancelIdleCallback?: (h: number) => void }
+        ).cancelIdleCallback;
+        if (typeof cic === 'function') cic(this.proceduralHandle);
+      } else {
+        window.clearTimeout(this.proceduralHandle);
+      }
+      this.proceduralHandle = null;
+    }
+    this.proceduralQueue = [];
     for (const tex of this.cache.values()) {
       tex.dispose();
     }
