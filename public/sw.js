@@ -159,6 +159,45 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
+  // Standalone documents with their own identity (embed / screensaver):
+  // serve only that page's own cache entry; on a miss go to the network for
+  // that page. NEVER substitute index.html (the standalone app) for them —
+  // a cache-miss window must not inject the ungated full app into embed hosts.
+  const navPage = url.pathname.split('/').pop() || '';
+  if (req.mode === 'navigate' && (navPage === 'embed.html' || navPage === 'screensaver.html')) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(CACHE_NAME);
+        const pageUrl = new URL('./' + navPage, self.registration.scope).toString();
+
+        const cachedPage = await cache.match(req, { ignoreSearch: true });
+        if (cachedPage) {
+          // Silently refresh that page in background when online
+          event.waitUntil(
+            fetch(pageUrl)
+              .then((res) => (res && res.ok ? cache.put(pageUrl, res.clone()) : undefined))
+              .catch(() => undefined),
+          );
+          return cachedPage;
+        }
+
+        try {
+          const netRes = await fetch(req);
+          if (netRes && netRes.ok) {
+            await cache.put(pageUrl, netRes.clone());
+          }
+          return netRes;
+        } catch {
+          return new Response('J-Cosmos offline cache is initializing. Please reconnect once.', {
+            status: 503,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+          });
+        }
+      })(),
+    );
+    return;
+  }
+
   // Navigation requests (including with query parameters like ?scene=aurora) -> cache-first with offline index.html fallback
   if (req.mode === 'navigate') {
     event.respondWith(
