@@ -30,7 +30,7 @@ export const EmbedApp: React.FC = () => {
     if (!host) return;
     const settings: AppSettings = {
       scaleMode: 'viewing', quality: 'ultra', fpsLimit: 30,
-      showLabels: false, showOrbits: false, showMeteors: level >= 8, showPerfOverlay: false,
+      showLabels: false, showOrbits: false, showMeteors: level >= 8, showFireworks: level >= 8, showPerfOverlay: false,
       clock: { enabled: false, format24h: true, showSeconds: false, position: 'top-right', size: 'md', colorPreset: 'champagne', opacity: 0.92, antiBurnIn: true },
       audio: { enabled: false, volume: 0 },
       autoRoam: { enabled: true, idleSeconds: 10 },

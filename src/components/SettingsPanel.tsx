@@ -141,6 +141,25 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </button>
           </div>
         </div>
+        <div className="settings-row">
+          <span>節慶煙火</span>
+          <div className="segmented">
+            <button
+              type="button"
+              className={settings.showFireworks ? 'active' : ''}
+              onClick={() => update({ showFireworks: true })}
+            >
+              開啟
+            </button>
+            <button
+              type="button"
+              className={!settings.showFireworks ? 'active' : ''}
+              onClick={() => update({ showFireworks: false })}
+            >
+              關閉
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* 2. Idle Auto-Roam */}

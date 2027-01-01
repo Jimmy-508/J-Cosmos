@@ -189,6 +189,7 @@ export class CosmosEngine {
     this.scene.add(this.solarSystem.root);
     this.solarSystem.setOrbitsVisible(this.settings.showOrbits);
     this.solarSystem.setMeteorsVisible(this.settings.showMeteors);
+    this.solarSystem.setFireworksVisible(this.settings.showFireworks);
     this.solarSystem.setSelectedBodyHighlight('earth');
 
     const initialSnap = this.timeEngine.getSnapshot();
@@ -449,6 +450,10 @@ export class CosmosEngine {
 
     if (prev.showMeteors !== next.showMeteors) {
       this.solarSystem.setMeteorsVisible(next.showMeteors);
+    }
+
+    if (prev.showFireworks !== next.showFireworks) {
+      this.solarSystem.setFireworksVisible(next.showFireworks);
     }
 
     if (prev.quality !== next.quality || prev.fpsLimit !== next.fpsLimit) {

@@ -45,6 +45,7 @@ import {
 } from '../shaders/sunShader';
 import type { QualityProfile } from '../perf/AdaptiveQualityManager';
 import { MeteorSystem } from './MeteorSystem';
+import { FireworksSystem } from './FireworksSystem';
 
 export interface CelestialNode {
   id: BodyId;
@@ -122,6 +123,7 @@ export class SolarSystem {
   public readonly nodes = {} as Record<BodyId, CelestialNode>;
   public readonly hitMeshes: THREE.Mesh[] = [];
   public readonly meteors = new MeteorSystem();
+  public readonly fireworks = new FireworksSystem();
 
   private readonly orbitGroup = new THREE.Group();
   private readonly orbitLines = new Map<BodyId, THREE.Line>();
@@ -270,6 +272,10 @@ export class SolarSystem {
 
     this.earthSurfaceMat = createEarthSurfaceMaterial(dayTex, nightTex, cloudTex);
     const node = this.createNode('earth', geo, this.earthSurfaceMat);
+
+    // Landmark fireworks live in Earth body-local space (child of bodyMesh, like the cloud
+    // layer): they inherit Earth's ephemeris orientation, position and radius scale exactly.
+    node.bodyMesh.add(this.fireworks.group);
 
     // Independent drifting cloud layer
     const cloudGeo = new THREE.SphereGeometry(1.0085, 84, 58);
@@ -637,6 +643,10 @@ export class SolarSystem {
     this.meteors.setEnabled(visible);
   }
 
+  public setFireworksVisible(visible: boolean): void {
+    this.fireworks.setEnabled(visible);
+  }
+
   public setSelectedBodyHighlight(selectedId: BodyId | null): void {
     for (const [id, mat] of this.orbitMaterials.entries()) {
       const isMoon = BODIES[id].category === 'moon';
@@ -959,6 +969,9 @@ export class SolarSystem {
 
     // 8. Low-frequency natural meteors
     this.meteors.update(dt, frame, originWorld, camera, focusBody);
+
+    // 9. Landmark fireworks (festival-gated; demo via ?fireworks=demo)
+    this.fireworks.update(dt, frame, originWorld, simEpochMs, camera);
   }
 
   /**
@@ -1097,6 +1110,7 @@ export class SolarSystem {
       mat.dispose();
     }
     this.meteors.dispose();
+    this.fireworks.dispose();
     this.milkyWayDome.geometry.dispose();
     (this.milkyWayDome.material as THREE.Material).dispose();
     this.starfield.geometry.dispose();

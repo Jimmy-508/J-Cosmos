@@ -58,6 +58,7 @@ export interface AppSettings {
   showLabels: boolean;
   showOrbits: boolean;
   showMeteors: boolean;
+  showFireworks: boolean;
   showPerfOverlay: boolean;
   clock: ClockSettings;
   audio: AudioSettings;

@@ -29,6 +29,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   showLabels: false,
   showOrbits: false,
   showMeteors: true,
+  showFireworks: true,
   showPerfOverlay: false,
   clock: {
     enabled: true,
