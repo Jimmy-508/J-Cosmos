@@ -647,6 +647,10 @@ export class SolarSystem {
     this.fireworks.setEnabled(visible);
   }
 
+  public setFireworksShowMode(on: boolean): void {
+    this.fireworks.setShowMode(on);
+  }
+
   public setSelectedBodyHighlight(selectedId: BodyId | null): void {
     for (const [id, mat] of this.orbitMaterials.entries()) {
       const isMoon = BODIES[id].category === 'moon';

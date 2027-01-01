@@ -8,7 +8,7 @@ import {
 } from '../shaders/shaderCommon';
 
 /**
- * J-Cosmos Landmark Fireworks (PROTOTYPE — local evaluation only, not in any shipped build):
+ * J-Cosmos Landmark Fireworks:
  * - Bursts are anchored to famous landmarks by geographic lat/lon and live in Earth body-local
  *   space: this group is a child of Earth's bodyMesh, so it inherits Earth's exact ephemeris
  *   orientation (sidereal rotation), world position and radius scaling for free.
@@ -29,6 +29,14 @@ import {
  * - Outside festivals, a landmark may very occasionally fire a serendipitous
  *   one-off (Poisson process, mean gap 2.5 h of viewing; ~25% become a small
  *   2–3-shell volley) — never on a landmark whose show is live, never announced.
+ * - SHOW MODE (embed-only, set via setShowMode — the JLS viewport's session
+ *   "firework" signal): every night-side landmark stages the same five-minute
+ *   show in rotation — staggered openings, a short rest between a landmark's
+ *   shows, the shared ≤3-burst cap arbitrating overlaps — and a landmark's
+ *   show stops the moment it rotates onto the day side. The mode lives only
+ *   as long as the embed that carries the signal; the standalone site and
+ *   signal-less embeds never enter it. The enabled gate (showFireworks) is
+ *   checked first in update(), so a disabled setting silences show mode too.
  * - Sparks are rendered as meteor-style streaks (short line segments aligned with each
  *   spark's velocity, bright head fading to a transparent tail — the MeteorSystem look),
  *   never as round dots; only the burst flash remains a soft glow point.
@@ -106,6 +114,11 @@ const SHOW_MAIN_MAX_MS = 8000;
 const SHOW_FINALE_MIN_MS = 1500; // finale: one shell every 1.5–2.5 s
 const SHOW_FINALE_MAX_MS = 2500;
 const SHOW_DOUBLE_CHANCE = 0.15; // main segment only: occasional twin launch
+
+/** Show mode (embed signal): landmarks open their shows this far apart, and a
+ *  landmark rests this long between its own shows while it stays on the night side. */
+const SHOW_MODE_STAGGER_MS = 45_000;
+const SHOW_MODE_REST_MS = 75_000;
 
 /**
  * Serendipitous one-offs (outside festival shows): a Poisson process over the
@@ -213,6 +226,10 @@ export class FireworksSystem {
   private readonly lastPaletteIdx = new Int8Array(FIREWORK_LANDMARKS.length).fill(-1);
   private readonly festivalDateKey = new Float64Array(FIREWORK_LANDMARKS.length).fill(-1); // cached festival-date verdict per local date
   private readonly festivalDateVal = new Array<boolean>(FIREWORK_LANDMARKS.length).fill(false);
+  /** Show-mode state (embed signal only): rotation scheduler keyed by sim epoch ms. */
+  private showMode = false;
+  private showModeEpochMs = -1; // first update under show mode anchors the stagger
+  private readonly showModeNextStartMs = new Float64Array(FIREWORK_LANDMARKS.length).fill(-1);
   /** Serendipitous one-off state (festival mode only; demo keeps its own cadence). */
   private nextRandomEventMs = -1; // sim epoch ms of the next one-off (Poisson-scheduled)
   private volleyLandmark = -1;
@@ -434,6 +451,19 @@ export class FireworksSystem {
     this.group.visible = true;
   }
 
+  /**
+   * Show mode (embed-only signal): while on, the festival-date scheduler is
+   * replaced by the night-side rotation in refreshShowModeShows(). Turning it
+   * off closes every show it opened; festival scheduling resumes next refresh.
+   */
+  public setShowMode(on: boolean): void {
+    if (this.showMode === on) return;
+    this.showMode = on;
+    this.showModeEpochMs = -1;
+    this.showModeNextStartMs.fill(-1);
+    if (!on) this.showActive.fill(false);
+  }
+
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     this.group.visible = enabled;
@@ -514,7 +544,8 @@ export class FireworksSystem {
       this.festivalTimer -= dt;
       if (this.festivalTimer <= 0) {
         this.festivalTimer = 0.5;
-        this.refreshShows(simEpochMs);
+        if (this.showMode) this.refreshShowModeShows(simEpochMs);
+        else this.refreshShows(simEpochMs);
       }
       for (let i = 0; i < FIREWORK_LANDMARKS.length; i++) {
         if (!this.showActive[i]) continue;
@@ -951,6 +982,37 @@ export class FireworksSystem {
         this.sizeArr[i] = this.baseSizeArr[i];
       }
       this.alphaArr[i] = a;
+    }
+  }
+
+  /**
+   * Show-mode rotation (embed signal): every landmark on the night side stages
+   * the standard five-minute show in turn. Openings are staggered from the
+   * moment the mode engages; a landmark whose show ends (or that rotates onto
+   * the day side) rests SHOW_MODE_REST_MS before its next opening, and a show
+   * stops the instant its landmark leaves the night side — shells already in
+   * flight finish on their own, no new ones launch. All shows share the
+   * ≤3-burst cap through the common launch loop, so simultaneous shows
+   * arbitrate themselves: a launch that finds every slot busy is skipped.
+   */
+  private refreshShowModeShows(simEpochMs: number): void {
+    if (this.showModeEpochMs < 0) {
+      this.showModeEpochMs = simEpochMs;
+      for (let i = 0; i < FIREWORK_LANDMARKS.length; i++) {
+        this.showModeNextStartMs[i] = simEpochMs + i * SHOW_MODE_STAGGER_MS;
+      }
+    }
+    for (let i = 0; i < FIREWORK_LANDMARKS.length; i++) {
+      if (this.showActive[i]) {
+        const done = simEpochMs - this.showStartMs[i] >= SHOW_DURATION_SEC * 1000;
+        if (done || !this.isNight(i)) {
+          this.showActive[i] = false;
+          this.showModeNextStartMs[i] = simEpochMs + SHOW_MODE_REST_MS;
+        }
+      } else if (this.isNight(i) && simEpochMs >= this.showModeNextStartMs[i]) {
+        this.showActive[i] = true;
+        this.showStartMs[i] = simEpochMs;
+      }
     }
   }
 

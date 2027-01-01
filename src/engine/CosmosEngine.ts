@@ -33,6 +33,9 @@ import { TimeEngine } from './time/TimeEngine';
 export interface CosmosEmbedOptions {
   level: number;
   auroraHex: string | null;
+  /** Host session signal (JLS "firework" phrase): night-side landmarks stage
+   *  rotating five-minute fireworks shows for this embed's lifetime only. */
+  fireworksShow?: boolean;
   onScene?: (title: string, settled: boolean) => void;
 }
 const EMBED_LEVEL_SHOTS: Record<number, string[]> = {
@@ -210,6 +213,7 @@ export class CosmosEngine {
       const lv = this.embedLevel();
       if (lv < 7) this.cameraController.roamDirector.setAllowedShotIds(EMBED_LEVEL_SHOTS[Math.min(6, lv)]);
       this.solarSystem.setMeteorsVisible(lv >= 8);
+      if (this.embedOpts.fireworksShow) this.solarSystem.setFireworksShowMode(true);
       this.solarSystem.setEmbedTint(this.embedOpts.auroraHex, lv < 4 ? 0 : lv === 4 || lv === 5 ? 0.45 : lv >= 8 ? 1.25 : 1);
       this.cameraController.setInputEnabled(false);
       this.renderer.domElement.style.touchAction = 'pan-y';

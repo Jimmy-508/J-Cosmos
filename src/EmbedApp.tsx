@@ -23,6 +23,9 @@ export const EmbedApp: React.FC = () => {
     const params = new URLSearchParams(window.location.search);
     const level = Math.max(1, Math.min(10, Number(params.get('level') ?? 1) || 1));
     const aurora = params.get('aurora');
+    // 宿主 session 煙火訊號（JLS 隱藏口令）：只在帶此參數的 embed 載入期間有效，
+    // 讓夜面景點輪流演出五分鐘煙火秀；無此參數的 embed 與獨立站完全不受影響。
+    const fireworksShow = params.get('fireworks') === '1';
     // 宿主自備全螢幕離開控制時（hostchrome=1，如 JLS 觀景窗），embed 不再疊自己的 ✕；
     // 無此參數的獨立 embed 用法維持原行為（含 safe-area 頂部偏移）。
     setHostChrome(params.get('hostchrome') === '1');
@@ -44,6 +47,7 @@ export const EmbedApp: React.FC = () => {
       onLabelsUpdate: () => undefined,
     }, {
       level,
+      fireworksShow,
       auroraHex: aurora && /^[0-9a-fA-F]{6}$/.test(aurora) ? aurora : null,
       onScene: (title, isSettled) => {
         setLabel((prev) => (prev === title ? prev : title));
