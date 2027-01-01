@@ -50,6 +50,24 @@ body,
   background: var(--bg-cosmos);
 }
 
+/* iOS standalone cold-start fix (WebKit bugs 313800/336512): in home-screen
+   (standalone/fullscreen) mode, 100dvh resolves one status-bar inset short
+   at launch, leaving a ~60pt black band at the bottom. 100vh starts at the
+   same short value but grows to full height ~1s after launch and fires a
+   window resize, which the engine already handles. Scoped to standalone /
+   fullscreen display modes only; browser tabs and embed are unaffected. */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html,
+  body,
+  #root {
+    height: 100vh;
+  }
+
+  .cosmos-viewport {
+    height: 100vh;
+  }
+}
+
 .cosmos-canvas-host {
   position: absolute;
   inset: 0;
