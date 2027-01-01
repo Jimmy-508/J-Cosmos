@@ -30,11 +30,15 @@ import {
  *   one-off (Poisson process, mean gap 2.5 h of viewing; ~25% become a small
  *   2–3-shell volley) — never on a landmark whose show is live, never announced.
  * - SHOW MODE (embed-only, set via setShowMode — the JLS viewport's session
- *   "firework" signal): every night-side landmark stages the same five-minute
- *   show in rotation — staggered openings, a short rest between a landmark's
- *   shows, the shared ≤3-burst cap arbitrating overlaps — and a landmark's
- *   show stops the moment it rotates onto the day side. The mode lives only
- *   as long as the embed that carries the signal; the standalone site and
+ *   "firework" signal): the moment the mode engages, EVERY landmark on the
+ *   night side opens the standard five-minute show at once — first shells
+ *   leave within the first ~2 s (openings spread by a fraction of a second,
+ *   never a long rotation wait), each show rests 15–30 s after it ends and
+ *   then opens again, and a landmark rotating into the night joins with an
+ *   immediate opening while one rotating out stops at once. Launch chances
+ *   are dealt round-robin (least-recently-served first) under the shared
+ *   ≤3-burst cap, so no show can starve another. The mode lives only as
+ *   long as the embed that carries the signal; the standalone site and
  *   signal-less embeds never enter it. The enabled gate (showFireworks) is
  *   checked first in update(), so a disabled setting silences show mode too.
  * - Sparks are rendered as meteor-style streaks (short line segments aligned with each
@@ -115,10 +119,17 @@ const SHOW_FINALE_MIN_MS = 1500; // finale: one shell every 1.5–2.5 s
 const SHOW_FINALE_MAX_MS = 2500;
 const SHOW_DOUBLE_CHANCE = 0.15; // main segment only: occasional twin launch
 
-/** Show mode (embed signal): landmarks open their shows this far apart, and a
- *  landmark rests this long between its own shows while it stays on the night side. */
-const SHOW_MODE_STAGGER_MS = 45_000;
-const SHOW_MODE_REST_MS = 75_000;
+/** Show mode (embed signal): when several landmarks open in the same instant
+ *  their first shells are spread by this much per landmark, so the whole
+ *  opening wave leaves within ~2 s instead of a single frame. A landmark
+ *  rests 15–30 s between its own shows, and a launch that finds every burst
+ *  slot busy retries after a short beat (show mode only — festival shows
+ *  keep the skip-never-queue rule) so an opening shell is never pushed a
+ *  full cadence interval by the shared cap. */
+const SHOW_MODE_OPEN_STAGGER_MS = 500;
+const SHOW_MODE_REST_MIN_MS = 15_000;
+const SHOW_MODE_REST_MAX_MS = 30_000;
+const SHOW_MODE_RETRY_MS = 200;
 
 /**
  * Serendipitous one-offs (outside festival shows): a Poisson process over the
@@ -226,10 +237,15 @@ export class FireworksSystem {
   private readonly lastPaletteIdx = new Int8Array(FIREWORK_LANDMARKS.length).fill(-1);
   private readonly festivalDateKey = new Float64Array(FIREWORK_LANDMARKS.length).fill(-1); // cached festival-date verdict per local date
   private readonly festivalDateVal = new Array<boolean>(FIREWORK_LANDMARKS.length).fill(false);
-  /** Show-mode state (embed signal only): rotation scheduler keyed by sim epoch ms. */
+  /** Show-mode state (embed signal only), keyed by sim epoch ms. */
   private showMode = false;
-  private showModeEpochMs = -1; // first update under show mode anchors the stagger
-  private readonly showModeNextStartMs = new Float64Array(FIREWORK_LANDMARKS.length).fill(-1);
+  private readonly showModeRestUntilMs = new Float64Array(FIREWORK_LANDMARKS.length).fill(-1); // -1 = eligible to open now
+  private readonly showOpenDelayMs = new Float64Array(FIREWORK_LANDMARKS.length); // opening-wave offset of the live show
+  private readonly showOpening = new Array<boolean>(FIREWORK_LANDMARKS.length).fill(false); // next launch is the show's opening shell
+  /** Round-robin fairness: sim epoch ms of each landmark's last served show launch. */
+  private readonly lastLaunchMs = new Float64Array(FIREWORK_LANDMARKS.length);
+  /** Scratch list of due shows for the launch loop (rebuilt every frame, never allocated). */
+  private readonly dueScratch = new Int32Array(FIREWORK_LANDMARKS.length);
   /** Serendipitous one-off state (festival mode only; demo keeps its own cadence). */
   private nextRandomEventMs = -1; // sim epoch ms of the next one-off (Poisson-scheduled)
   private volleyLandmark = -1;
@@ -453,14 +469,16 @@ export class FireworksSystem {
 
   /**
    * Show mode (embed-only signal): while on, the festival-date scheduler is
-   * replaced by the night-side rotation in refreshShowModeShows(). Turning it
-   * off closes every show it opened; festival scheduling resumes next refresh.
+   * replaced by the immediate night-side openings in refreshShowModeShows().
+   * Turning it off closes every show it opened; festival scheduling resumes
+   * next refresh.
    */
   public setShowMode(on: boolean): void {
     if (this.showMode === on) return;
     this.showMode = on;
-    this.showModeEpochMs = -1;
-    this.showModeNextStartMs.fill(-1);
+    this.showModeRestUntilMs.fill(-1); // every night-side landmark is eligible at once
+    this.showOpenDelayMs.fill(0);
+    this.showOpening.fill(false);
     if (!on) this.showActive.fill(false);
   }
 
@@ -547,25 +565,58 @@ export class FireworksSystem {
         if (this.showMode) this.refreshShowModeShows(simEpochMs);
         else this.refreshShows(simEpochMs);
       }
+      // Arm any show that has just opened. Festival shows fire their first
+      // shell right at local midnight, on the dot; show-mode openings carry
+      // a small per-landmark offset so the opening wave spreads over ~2 s.
       for (let i = 0; i < FIREWORK_LANDMARKS.length; i++) {
         if (!this.showActive[i]) continue;
         if (this.showArmedMs[i] !== this.showStartMs[i]) {
-          // A new show has opened: arm the scheduler — the first shell fires
-          // right at local midnight, on the dot.
           this.showArmedMs[i] = this.showStartMs[i];
-          this.nextLaunchMs[i] = this.showStartMs[i];
+          this.nextLaunchMs[i] =
+            this.showStartMs[i] + (this.showMode ? this.showOpenDelayMs[i] : 0);
           this.lastPaletteIdx[i] = -1;
         }
-        if (simEpochMs < this.nextLaunchMs[i]) continue;
+      }
+      // Collect the shows whose next shell is due, then serve them
+      // round-robin — least-recently-served first — so when several shows
+      // share the ≤3-burst cap, no show can hog the slots while another
+      // starves. (Insertion sort over at most 8 entries, scratch-reused.)
+      let dueCount = 0;
+      for (let i = 0; i < FIREWORK_LANDMARKS.length; i++) {
+        if (!this.showActive[i] || simEpochMs < this.nextLaunchMs[i]) continue;
+        let j = dueCount++;
+        while (j > 0 && this.lastLaunchMs[this.dueScratch[j - 1]] > this.lastLaunchMs[i]) {
+          this.dueScratch[j] = this.dueScratch[j - 1];
+          j--;
+        }
+        this.dueScratch[j] = i;
+      }
+      for (let d = 0; d < dueCount; d++) {
+        const i = this.dueScratch[d];
         // Phase is judged by the moment this shell actually fires, so every gap
         // that starts inside the finale window uses the finale cadence.
         const finale = (simEpochMs - this.showStartMs[i]) / 1000 >= SHOW_FINALE_START_SEC;
+        let spawned = false;
         if (this.isNight(i)) {
-          if (this.trySpawn(i, burstScale, this.nextPalette(i))) {
-            if (!finale && Math.random() < SHOW_DOUBLE_CHANCE) {
+          const opening = this.showMode && this.showOpening[i];
+          if (this.trySpawn(i, burstScale, this.nextPalette(i), opening)) {
+            spawned = true;
+            this.lastLaunchMs[i] = simEpochMs;
+            if (opening) this.showOpening[i] = false;
+            // No twin on an opening shell: the opening wave is one shell per
+            // landmark, and a twin's full-length slot would push a co-opening
+            // landmark's first shell past the opening window.
+            if (!opening && !finale && Math.random() < SHOW_DOUBLE_CHANCE) {
               this.trySpawn(i, burstScale, this.nextPalette(i)); // twin launch
             }
           }
+        }
+        if (!spawned && this.showMode && this.isNight(i)) {
+          // Show mode only: every burst slot is busy right now — retry after
+          // a short beat instead of losing a whole cadence interval, so the
+          // opening wave and the shared finale never leave a show dry.
+          this.nextLaunchMs[i] = simEpochMs + SHOW_MODE_RETRY_MS;
+          continue;
         }
         // The schedule always advances from *now*: a shell that found every
         // burst slot busy (or its landmark momentarily off the night side) is
@@ -770,7 +821,12 @@ export class FireworksSystem {
     return p;
   }
 
-  private trySpawn(landmarkIdx: number, burstScale: number, paletteIdx = -1): boolean {
+  private trySpawn(
+    landmarkIdx: number,
+    burstScale: number,
+    paletteIdx = -1,
+    fastAscent = false,
+  ): boolean {
     let slot = -1;
     for (let b = 0; b < MAX_BURSTS; b++) {
       if (!this.bursts[b].active) {
@@ -784,7 +840,10 @@ export class FireworksSystem {
     burst.active = true;
     burst.phase = 1;
     burst.phaseAge = 0;
-    burst.rocketDur = 0.85 + Math.random() * 0.4;
+    // A show-mode opening shell rises a touch faster than usual, so when
+    // several landmarks open at once the fourth opening still finds a freed
+    // slot inside the opening window instead of waiting out a full burst.
+    burst.rocketDur = fastAscent ? 0.4 + Math.random() * 0.15 : 0.85 + Math.random() * 0.4;
     burst.burstAlt = 1.025 + Math.random() * 0.022; // burst at 0.025–0.047 R altitude
     burst.burstRadius = (0.034 + Math.random() * 0.024) * burstScale; // 0.034–0.058 R shell
     burst.landmarkIdx = landmarkIdx;
@@ -869,8 +928,10 @@ export class FireworksSystem {
         this.detonate(b, burst);
       }
     } else if (burst.phase === 2) {
-      // Burst ends when every spark has died (checked cheaply via the flash timer + spark life bound)
-      if (burst.phaseAge > 2.6) {
+      // Burst ends once every particle is dead: the longest-lived spark dies
+      // at 2.2 s (flash 0.22 s, trails long gone), so 2.25 s is a lossless
+      // bound — the slot held ~0.35 s of pure dead time per burst before.
+      if (burst.phaseAge > 2.25) {
         burst.active = false;
         burst.phase = 0;
       }
@@ -986,32 +1047,40 @@ export class FireworksSystem {
   }
 
   /**
-   * Show-mode rotation (embed signal): every landmark on the night side stages
-   * the standard five-minute show in turn. Openings are staggered from the
-   * moment the mode engages; a landmark whose show ends (or that rotates onto
-   * the day side) rests SHOW_MODE_REST_MS before its next opening, and a show
-   * stops the instant its landmark leaves the night side — shells already in
-   * flight finish on their own, no new ones launch. All shows share the
-   * ≤3-burst cap through the common launch loop, so simultaneous shows
-   * arbitrate themselves: a launch that finds every slot busy is skipped.
+   * Show-mode openings (embed signal): no rotation, no waiting — every
+   * landmark on the night side opens the standard five-minute show the
+   * moment it can: when the mode engages, when its rest ends, or when it
+   * rotates into the night. Landmarks opening in the same refresh tick are
+   * ranked so their first shells spread across ~2 s (SHOW_MODE_OPEN_STAGGER_MS
+   * apart) instead of bursting in a single frame. A show whose 300 s run out
+   * — or whose landmark rotates onto the day side — closes and rests 15–30 s
+   * before its next opening; shells already in flight when a show closes
+   * finish on their own, no new ones launch. All shows share the ≤3-burst
+   * cap through the common launch loop, served round-robin.
    */
   private refreshShowModeShows(simEpochMs: number): void {
-    if (this.showModeEpochMs < 0) {
-      this.showModeEpochMs = simEpochMs;
-      for (let i = 0; i < FIREWORK_LANDMARKS.length; i++) {
-        this.showModeNextStartMs[i] = simEpochMs + i * SHOW_MODE_STAGGER_MS;
-      }
-    }
+    let openRank = 0;
     for (let i = 0; i < FIREWORK_LANDMARKS.length; i++) {
       if (this.showActive[i]) {
         const done = simEpochMs - this.showStartMs[i] >= SHOW_DURATION_SEC * 1000;
         if (done || !this.isNight(i)) {
           this.showActive[i] = false;
-          this.showModeNextStartMs[i] = simEpochMs + SHOW_MODE_REST_MS;
+          this.showOpening[i] = false;
+          this.showModeRestUntilMs[i] =
+            simEpochMs +
+            SHOW_MODE_REST_MIN_MS +
+            Math.random() * (SHOW_MODE_REST_MAX_MS - SHOW_MODE_REST_MIN_MS);
         }
-      } else if (this.isNight(i) && simEpochMs >= this.showModeNextStartMs[i]) {
+      } else if (
+        this.isNight(i) &&
+        (this.showModeRestUntilMs[i] < 0 || simEpochMs >= this.showModeRestUntilMs[i])
+      ) {
         this.showActive[i] = true;
         this.showStartMs[i] = simEpochMs;
+        this.showOpenDelayMs[i] = openRank * SHOW_MODE_OPEN_STAGGER_MS;
+        openRank++;
+        this.showOpening[i] = true;
+        this.showModeRestUntilMs[i] = -1;
       }
     }
   }
