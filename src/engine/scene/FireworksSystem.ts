@@ -88,6 +88,88 @@ export function latLonToLocalDir(lat: number, lon: number, out: THREE.Vector3): 
   return out.set(c * Math.cos(lam), Math.sin(phi), -c * Math.sin(lam));
 }
 
+function norm360(x: number): number {
+  return ((x % 360) + 360) % 360;
+}
+
+/**
+ * New-moon conjunction (epoch ms, UTC) for lunation index k (k = 0 is the new
+ * moon of 2000-01-06), after Meeus, Astronomical Algorithms ch. 49 — mean
+ * elements plus the periodic correction terms, TT converted to UTC with a
+ * polynomial ΔT. Day-level accuracy is what matters here: the conjunction's
+ * Asia/Taipei local date reproduces the official calendar's 朔日 for every
+ * Lunar New Year from 2000 to 2035 (validated), including the knife-edge
+ * 2027 conjunction (Feb 6, ~23:56 +08).
+ */
+function newMoonEpochMs(k: number): number {
+  const T = k / 1236.85;
+  const T2 = T * T;
+  const T3 = T2 * T;
+  const T4 = T3 * T;
+  let jde =
+    2451550.09766 +
+    29.530588861 * k +
+    0.00015437 * T2 -
+    0.00000015 * T3 +
+    0.00000000073 * T4;
+  const E = 1 - 0.002516 * T - 0.0000074 * T2;
+  const M = norm360(2.5534 + 29.1053567 * k - 0.0000014 * T2 - 0.00000011 * T3) * DEG2RAD;
+  const Mp =
+    norm360(201.5643 + 385.81693528 * k + 0.0107582 * T2 + 0.00001238 * T3 - 0.000000058 * T4) *
+    DEG2RAD;
+  const F =
+    norm360(160.7108 + 390.67050284 * k - 0.0016118 * T2 - 0.00000227 * T3 + 0.000000011 * T4) *
+    DEG2RAD;
+  const Om = norm360(124.7746 - 1.56375588 * k + 0.0020691 * T2 + 0.00000215 * T3) * DEG2RAD;
+  const s = Math.sin;
+  jde +=
+    -0.4072 * s(Mp) +
+    0.17241 * E * s(M) +
+    0.01608 * s(2 * Mp) +
+    0.01039 * s(2 * F) +
+    0.00739 * E * s(Mp - M) -
+    0.00514 * E * s(Mp + M) +
+    0.00208 * E * E * s(2 * M) -
+    0.00111 * s(Mp - 2 * F) -
+    0.00057 * s(Mp + 2 * F) +
+    0.00056 * E * s(2 * Mp + M) -
+    0.00042 * s(3 * Mp) +
+    0.00042 * E * s(M + 2 * F) +
+    0.00038 * E * s(M - 2 * F) -
+    0.00024 * E * s(2 * Mp - M) -
+    0.00017 * s(Om) -
+    0.00007 * s(Mp + 2 * M) +
+    0.00004 * s(2 * Mp - 2 * F) +
+    0.00004 * s(3 * M) +
+    0.00003 * s(Mp + M - 2 * F) +
+    0.00003 * s(2 * Mp + 2 * F) -
+    0.00003 * s(Mp + M + 2 * F) -
+    0.00003 * s(Mp - M + 2 * F);
+  const year = 2000 + (jde - 2451545.0) / 365.25;
+  const y = year - 2000;
+  const deltaT = 62.92 + 0.32217 * y + 0.005589 * y * y; // seconds, NASA fit for 2000–2050
+  return (jde - deltaT / 86400 - 2440587.5) * 86400000;
+}
+
+/**
+ * Day count (days since 1970-01-01, read as an Asia/Taipei local calendar
+ * date) of the first day (朔日) of the lunar month containing the given
+ * Taipei local date — the local date of the latest new-moon conjunction on
+ * or before it. Returns null when no conjunction lands within a plausible
+ * month length before the date.
+ */
+function lunarMonthStartDay(dayCount: number): number | null {
+  const jd = dayCount + 2440587.5 + 4 / 24; // Julian date at 12:00 +08 on the local date
+  const kEst = Math.round((jd - 2451550.09766) / 29.530588861);
+  let best: number | null = null;
+  for (let k = kEst - 1; k <= kEst + 1; k++) {
+    const local = Math.floor((newMoonEpochMs(k) + 8 * 3600000) / 86400000);
+    if (local <= dayCount && (best === null || local > best)) best = local;
+  }
+  if (best === null || dayCount - best > 29) return null;
+  return best;
+}
+
 const MAX_BURSTS = 3;
 const TRAIL_PER_BURST = 36;
 const SPARKS_PER_BURST = 400;
@@ -1170,11 +1252,13 @@ export class FireworksSystem {
 
   /**
    * Is the local date opened by `startMs` a festival date for this landmark?
-   * Lunar entries (Taipei) are judged on the date the midnight OPENS: lunar 1/1's
-   * 00:00 is the midnight that crosses from Lunar New Year's Eve into the New Year
-   * — not the 00:00 that opens New Year's Eve day itself — and lunar 1/15's 00:00
-   * opens the Lantern Festival. Lunar dates come from Intl's Chinese calendar;
-   * no hand-maintained lunar tables.
+   * Lunar entries (Taipei) are judged on the date the midnight OPENS: the show
+   * that opens lunar 1/1 is the midnight that crosses from Lunar New Year's Eve
+   * into the New Year — not the 00:00 that opens New Year's Eve day itself.
+   * Taipei then keeps celebrating across the New Year stretch: lunar 1/1–1/4
+   * each open a show, and lunar 1/15's 00:00 opens the Lantern Festival show.
+   * Lunar dates come from Intl's Chinese calendar with an astronomical
+   * correction (see lunarParts); no hand-maintained lunar tables.
    */
   private isFestivalDate(
     landmarkIdx: number,
@@ -1198,7 +1282,11 @@ export class FireworksSystem {
         // One hour past the opening midnight is safely inside the same local
         // (and lunar) date on every day of the year.
         const lunar = this.lunarParts(new Date(startMs + 3600000));
-        if (lunar && lunar.month === 1 && (lunar.day === 1 || lunar.day === 15)) {
+        if (
+          lunar &&
+          lunar.month === 1 &&
+          ((lunar.day >= 1 && lunar.day <= 4) || lunar.day === 15)
+        ) {
           return true;
         }
       } catch {
@@ -1208,6 +1296,18 @@ export class FireworksSystem {
     return false;
   }
 
+  /**
+   * Lunar (month, day) of an instant in Asia/Taipei. Intl's Chinese calendar
+   * is the primary source, but its simplified astronomy can put a new moon on
+   * the wrong local day when the true conjunction falls in the last minutes
+   * before local midnight — the 2027 New Year conjunction is such a case
+   * (Feb 6, ~23:56 +08): ICU calls Feb 6 臘月三十 and Feb 7 正月初一, while
+   * the official calendar — and the annular eclipse that day — put 初一 on
+   * Feb 6. The day-of-month is therefore re-derived from the Meeus
+   * conjunction above; the month number still comes from Intl, sampled one
+   * day into the corrected month. Any failure falls back to the raw Intl
+   * verdict.
+   */
   private lunarParts(date: Date): { month: number; day: number } | null {
     if (!this.lunarFormatter) return null;
     let month = 0;
@@ -1217,6 +1317,24 @@ export class FireworksSystem {
       else if (p.type === 'day') day = parseInt(p.value.replace(/[^0-9]/g, ''), 10);
     }
     if (!month || !day) return null;
+    try {
+      const tp = this.tzParts(0, date); // landmark 0 is Taipei
+      if (tp) {
+        const dayCount = Math.floor(Date.UTC(tp.year, tp.month - 1, tp.day) / 86400000);
+        const start = lunarMonthStartDay(dayCount);
+        if (start !== null) {
+          const dom = dayCount - start + 1;
+          const probe = new Date((start + 1) * 86400000 + 4 * 3600000); // (start+1) at 12:00 +08
+          let m2 = 0;
+          for (const p of this.lunarFormatter.formatToParts(probe)) {
+            if (p.type === 'month') m2 = parseInt(p.value.replace(/[^0-9]/g, ''), 10);
+          }
+          if (m2 && dom >= 1 && dom <= 30) return { month: m2, day: dom };
+        }
+      }
+    } catch {
+      /* astronomical correction unavailable — raw Intl verdict stands */
+    }
     return { month, day };
   }
 
